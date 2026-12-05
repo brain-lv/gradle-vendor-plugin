@@ -10,8 +10,67 @@ package lv.brain.gradle.distributor
 import lv.brain.gradle.core.Templates
 
 import lv.brain.gradle.core.VendorRepositoryLayout
+import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedDep
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedModule
 import java.io.File
+
+/**
+ * The modules a bundle lists directly: every module of the category that no other module of the category already
+ * brings in through its dependencies. Without this, a module would be both a direct and a transitive dependency of the
+ * bundle (shown as `(*)` in the IDE), and the bundle would repeat the whole graph.
+ */
+internal class BundleRoots(modules: List<ResolvedModule>) {
+    private val byId = modules.associateBy { it.moduleId }
+    private val compileIds = modules.filter { it.compile }.mapTo(HashSet()) { it.moduleId }
+    private val runtimeReach = HashMap<String, Set<String>>()
+    private val apiReach = HashMap<String, Set<String>>()
+
+    /** The dependencies a module's compile (api) variant declares. */
+    fun apiDependencies(module: ResolvedModule): List<ResolvedDep> =
+        module.apiDependsOn ?: if (module.compile) module.dependsOn.filter { it.moduleId in compileIds } else module.dependsOn
+
+    /** The modules of [items] the runtime variant of the bundle lists. */
+    fun runtimeRoots(items: List<ResolvedModule>): List<ResolvedModule> = roots(items, runtimeReach) { it.dependsOn }
+
+    /** The compile modules of [items] the api variant of the bundle lists. */
+    fun apiRoots(items: List<ResolvedModule>): List<ResolvedModule> =
+        roots(items.filter { it.moduleId in compileIds }, apiReach, ::apiDependencies)
+
+    private fun roots(
+        items: List<ResolvedModule>,
+        cache: MutableMap<String, Set<String>>,
+        dependencies: (ResolvedModule) -> List<ResolvedDep>
+    ): List<ResolvedModule> {
+        val sorted = items.sortedBy { it.moduleId }
+        val reach = sorted.associate { it.moduleId to reach(it.moduleId, cache, dependencies) }
+        return sorted.filter { item ->
+            sorted.none { other ->
+                other.moduleId != item.moduleId && item.moduleId in reach.getValue(other.moduleId) &&
+                    // two modules that reach each other (a cycle): keep the first one
+                    !(other.moduleId in reach.getValue(item.moduleId) && item.moduleId < other.moduleId)
+            }
+        }
+    }
+
+    private fun reach(start: String, cache: MutableMap<String, Set<String>>, dependencies: (ResolvedModule) -> List<ResolvedDep>): Set<String> {
+        cache[start]?.let { return it }
+        val seen = LinkedHashSet<String>()
+        val stack = ArrayDeque<String>()
+        byId[start]?.let { module -> dependencies(module).forEach { stack.addLast(it.moduleId) } }
+        while (stack.isNotEmpty()) {
+            val next = stack.removeLast()
+            if (!seen.add(next)) continue
+            val known = cache[next]
+            if (known != null) {
+                seen.addAll(known)
+                continue
+            }
+            byId[next]?.let { module -> dependencies(module).forEach { stack.addLast(it.moduleId) } }
+        }
+        cache[start] = seen
+        return seen
+    }
+}
 
 object IvyRepositoryGenerator {
     fun generate(
@@ -30,6 +89,7 @@ object IvyRepositoryGenerator {
         ivyOutputDir.mkdirs()
 
         val compileIds = modules.filter { it.compile }.mapTo(HashSet()) { it.moduleId }
+        val roots = BundleRoots(modules)
 
         modules.parallelStream().forEach { module ->
             writeMetadataAndSlimArtifact(module, File(vendorRoot, module.jarRelativePath), ivyOutputDir, slimJars, compileIds)
@@ -41,7 +101,7 @@ object IvyRepositoryGenerator {
             .groupBy({ it.first }, { it.second })
             .toSortedMap()
             .forEach { (category, items) ->
-                writeCategoryBundleMetadata(category, items.sortedBy { it.moduleId }, version, bundleGroup, ivyOutputDir, compileIds)
+                writeCategoryBundleMetadata(category, roots.runtimeRoots(items), roots.apiRoots(items), version, bundleGroup, ivyOutputDir)
             }
 
         val fileNameIdentity = modules.filter { it.identity == VendorJarScanner.IDENTITY_FILE_NAME }
@@ -200,18 +260,16 @@ object IvyRepositoryGenerator {
     private fun writeCategoryBundleMetadata(
         category: String,
         items: List<ResolvedModule>,
+        apiItems: List<ResolvedModule>,
         version: String,
         bundleGroup: String,
-        ivyOutputDir: File,
-        compileIds: Set<String>
+        ivyOutputDir: File
     ) {
         val moduleDir = moduleDir(ivyOutputDir, bundleGroup, category, version)
         moduleDir.mkdirs()
 
         val depsJson = renderDependenciesJson(items.map { Triple(it.groupId, it.artifactId, it.version) })
-        val apiDepsJson = renderDependenciesJson(
-            items.filter { it.moduleId in compileIds }.map { Triple(it.groupId, it.artifactId, it.version) }
-        )
+        val apiDepsJson = renderDependenciesJson(apiItems.map { Triple(it.groupId, it.artifactId, it.version) })
 
         File(moduleDir, "$category-$version.module").writeText(
             """

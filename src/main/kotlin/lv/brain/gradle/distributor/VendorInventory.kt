@@ -35,7 +35,7 @@ internal data class JarMetadata(
 ) {
     val isOpenSource: Boolean
         get() = origin == GroupRule.OPEN_SOURCE ||
-            (origin == ORIGIN_UNKNOWN && (identity == VendorJarScanner.IDENTITY_POM_PROPERTIES || identity == VendorJarScanner.IDENTITY_POM_XML))
+            (origin == ORIGIN_UNKNOWN && identity in VendorJarScanner.PUBLISHED_IDENTITIES)
 }
 
 internal object VendorInventory {
@@ -44,13 +44,15 @@ internal object VendorInventory {
         defaultGroup: String,
         defaultVersion: String,
         groupRules: List<GroupRule>,
-        logger: Logger
+        logger: Logger,
+        identities: Map<String, FoundIdentity> = emptyMap()
     ): List<JarMetadata> {
         class Candidate(val jar: SelectedJar, val facts: JarFacts, val coords: JarCoordinates, val identity: String)
 
         val identified = selection.jars.parallelStream().map { jar ->
             val facts = VendorJarScanner.readFacts(jar.file)
-            val (coords, identity) = VendorJarScanner.identify(jar.file, facts, jar.category, defaultGroup, defaultVersion, groupRules)
+            val found = if (identities.isEmpty()) null else identities[JarIdentities.sha1(jar.file)]
+            val (coords, identity) = VendorJarScanner.identify(jar.file, facts, jar.category, defaultGroup, defaultVersion, groupRules, found)
             Candidate(jar, facts, coords, identity)
         }.toList()
         val byModule = identified.groupBy { "${it.coords.group}:${it.coords.name}:${it.coords.version}" }

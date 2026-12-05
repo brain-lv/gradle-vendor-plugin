@@ -88,7 +88,7 @@ vendor.localZip=../vendor-sdk-repo/build/distributions/vendor-sdk-2026.1.0.zip
 # vendor.localDir=../vendor-sdk-repo/vendor
 ```
 
-Only consumer keys belong in the consumer's files. `vendor.dir`, `vendor.slimJars`, `vendor.defaultCategory`, `vendor.compilePackages`, `vendor.dependencyExcludeClasses`, `vendor.dependencyExcludeJars`, `vendor.scanExcludes`, `vendor.zip.*`, `vendor.slimZip*`, `vendor.patcher`, `vendor.patchesDir`, `vendor.rule.<n>` and `vendor.category.<name>` are distributor settings and are rejected there (and the consumer keys are rejected in a distributor).
+Only consumer keys belong in the consumer's files. Distributor settings (`vendor.dir`, `vendor.category.<name>`, `vendor.rule.<n>`, `vendor.compilePackages`, `vendor.identify`, `vendor.dependencies.*`, `vendor.exclude`, `vendor.zip*`, `vendor.http.*`, ...; the [reference](reference.md) lists them all) are rejected there, and the consumer keys are rejected in a distributor. A key neither plugin knows is a warning that names the closest known key, so a typo such as `vendor.localzip` does not go unnoticed. `vendor.version`, `vendor.defaultGroup`, `vendor.gitExclude`, `vendor.strict` and `vendor.checks.off` belong to both.
 
 Smoke check after pointing the consumer at a local SDK: run `./gradlew compileJava`, and add this to the consumer's `build.gradle` to see which files are resolved (slim jars for compilation, original jars at runtime):
 
@@ -200,8 +200,24 @@ dependencies {
 * Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `signing.publicKey`, `defaultGroup`, `allowInsecureProtocol`. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
 * The unnamed distribution (`vendor.version`, `vendor.url`, ...) can stay next to the named ones and is used by `vendor.bundle(...)` directly. Without it, `vendor.bundle(...)` fails and asks for `vendor.from(...)`.
 * Each distribution is unpacked into its own folder (`<cache>/<name>/<version>`), so two vendors with the same version number never mix, and each module is looked up only in the distribution that has it.
-* `vendor.cacheMode`, `vendor.clashCheck`, `vendor.clashIgnore`, `vendor.duplicateClasses` and `vendor.gitExclude` apply to all of them.
+* `vendor.cacheMode`, `vendor.clashCheck`, `vendor.clashIgnore`, `vendor.strict`, `vendor.checks.off` and `vendor.gitExclude` apply to all of them.
 * When two distributions publish the same module (`group:name:version`) with different content, for example two bundles named `lv.brain.vendor.bundle:core` because both vendors kept the default group, the build fails and lists them. Build one of them with its own `vendor.defaultGroup` and set `vendor.<name>.defaultGroup` to the same value.
+
+## Which vendor jars your code needs to compile
+
+`./gradlew analyzeVendorDependencies` (`analyzeTestVendorDependencies` for the test source set, and so on) compiles the source set and works out from its classes which vendor jars the compile classpath really needs:
+
+1. the jars of the vendor classes your code uses (in signatures and in method bodies), and
+2. the jars of every class the API of those classes exposes: supertypes and the types in the signatures of their public and protected members, followed class by class through all vendor jars of the runtime classpath. `--visibility=public|protected|package|private` changes which members count (default `protected`).
+
+```
+Vendor dependencies of project ':app' (source set 'main'): the code needs 23 of 412 vendor jar(s) to compile (9 used directly, 14 through their API); 371 vendor jar(s) on the compile classpath are not needed, 0 needed jar(s) are runtime only. Report: .../build/reports/vendor-dependencies/main.txt
+  suggested vendor.compilePackages=com.acme.platform.bo,com.acme.platform.core,com.acme.platform.service
+```
+
+The report (`build/reports/vendor-dependencies/<source set>.txt` and `.json`) lists every needed jar with the reason (`com.acme.App uses com.acme.platform.core.Trade`, or `protected API of com.acme.platform.core.Trade uses org.example.time.Instant`), the vendor jars on the compile classpath that compiling does not need, needed jars that are only on the runtime classpath (marked `!`), and the vendor packages your code uses. Put the suggested packages into `vendor.compilePackages` of the distributor, so that the next distribution puts only those jars, and what their API needs, on the compile classpath of every consumer.
+
+The task only reads files and changes nothing; it is not part of `build`.
 
 ## Vendor jars that clash with your own dependencies
 

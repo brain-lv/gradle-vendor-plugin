@@ -77,7 +77,7 @@ internal object VendorDuplicateClasses {
             appendLine("  $names: ${group.classes.size} class(es), e.g. ${group.classes.take(3).joinToString { it.replace('/', '.') }}")
         }
         appendLine("Only one copy of each class is loaded, so the other jar is partly unused and may not match it. Take the")
-        append("library from the vendor bundle instead of declaring it, or set vendor.duplicateClasses=off.")
+        append("library from the vendor bundle instead of declaring it, or add duplicateClasses to vendor.checks.off.")
     }
 }
 

@@ -46,7 +46,7 @@ class IvyRepositoryGeneratorTest {
     fun `all generated xml and json files are well formed and start without leading whitespace`() {
         val vendorRoot = File(tempDir, "vendor")
         val ivyDir = File(vendorRoot, "ivy")
-        // several modules in one category: the bundle descriptor lists all of them
+        // several modules in one category: the bundle descriptor lists those no other module brings in (beta comes with alpha)
         val modules = listOf(module("alpha", "beta"), module("beta"), module("gamma"))
 
         IvyRepositoryGenerator.generate(modules, vendorRoot, ivyDir, "2026.1.0", "lv.brain.vendor.bundle", slimJars = false)
@@ -66,7 +66,7 @@ class IvyRepositoryGeneratorTest {
 
         val bundle = xmlFiles.single { it.path.contains("bundle") }
         val dependencies = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(bundle).getElementsByTagName("dependency")
-        assertEquals(listOf("alpha", "beta", "gamma"), (0 until dependencies.length).map { dependencies.item(it).attributes.getNamedItem("name").nodeValue })
+        assertEquals(listOf("alpha", "gamma"), (0 until dependencies.length).map { dependencies.item(it).attributes.getNamedItem("name").nodeValue })
     }
 
     @Test
@@ -142,10 +142,10 @@ class IvyRepositoryGeneratorTest {
         assertEquals(listOf("../../../client/lib/rt-1.0.0.jar"), fileUrls(variant(rt, "runtimeElements")))
         assertEquals(listOf("lib"), depNames(variant(rt, "apiElements")))
 
-        // bundle: the compile classpath is the compile jars, the runtime classpath is everything
+        // bundle: only the top module is listed; lib comes with api at compile time, lib and rt at runtime
         val bundle = JsonSlurper().parse(ivyDir.walkTopDown().single { it.name == "client-2026.1.0.module" }) as Map<*, *>
-        assertEquals(listOf("api", "lib"), depNames(variant(bundle, "apiElements")))
-        assertEquals(listOf("api", "lib", "rt"), depNames(variant(bundle, "runtimeElements")))
+        assertEquals(listOf("api"), depNames(variant(bundle, "apiElements")))
+        assertEquals(listOf("api"), depNames(variant(bundle, "runtimeElements")))
 
         assertTrue(File(ivyDir, "vendor-layout.properties").readText().contains("compileSplit=true"))
     }

@@ -99,6 +99,6 @@ class ReleaseSafetyTest {
             jpms["splitPackages"]
         )
         val failure = assertThrows(GradleException::class.java) { resolve(jpms = "fail") }
-        assertTrue("com.acme.core: a, b" in failure.message.orEmpty() && "vendor.jpmsCheck=off" in failure.message.orEmpty(), failure.message)
+        assertTrue("com.acme.core: a, b" in failure.message.orEmpty() && "jpms to vendor.checks.off" in failure.message.orEmpty(), failure.message)
     }
 }

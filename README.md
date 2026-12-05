@@ -129,11 +129,13 @@ Every value in the sample is explained in a comment above it. Until you have adj
 
 | Setting | Why |
 | ----- | ----- |
+| `./gradlew initVendorDistributor` | Looks at the JARs and suggests the categories, group rules and compile packages below (`build/vendor/vendor.properties.suggested`). |
 | `vendor.category.<name>=<folders>` | One bundle per part of the SDK (`client`, `server`), so consumers take only what they need. |
 | `vendor.rule.<n>=<file name regex> -> <group> <origin>` | Real coordinates for JARs without Maven metadata, marked `open-source`, `vendor-public` or `vendor-private`. |
-| `vendor.compilePackages=<vendor packages>` | Only the vendor's own API is on the compile classpath; third-party JARs stay runtime only. |
+| `vendor.compilePackages=<vendor packages>` | Only the vendor's own API, and the JARs its public and protected signatures need, are on the compile classpath; everything else stays runtime only. `vendor.compileVisibility` changes which members count. |
+| `vendor.identify=central` | JARs without Maven metadata get their real coordinates from Maven Central (by SHA-1, then file name) instead of their manifest; `vendor.http.proxy` and `vendor.http.trustCerts` for a company proxy. |
 | `org.gradle.caching=true` in `gradle.properties` | CI agents and teammates take the results from the build cache. |
-| `vendor.missingClasses=fail` in CI | A JAR the vendor forgot to ship fails the build instead of the installation. |
+| `vendor.strict=true` in CI | Every check fails instead of warning: a JAR the vendor forgot to ship fails the build instead of the installation. |
 | `vendor.licenses.deny=GPL-*, AGPL-*` | JARs with a licence your company may not ship fail the build. |
 | `vendor.signing.key` (or `VENDOR_SIGNING_KEY` in CI) | Every ZIP is signed. |
 
@@ -143,7 +145,8 @@ Every value in the sample is explained in a comment above it. Until you have adj
 | ----- | ----- |
 | `vendor.signing.publicKey=<key>` (or `vendor.sha256=<hash>`) | The ZIP is verified before it is unpacked. |
 | `vendor.localZip` in `vendor.local.properties` | Try an unreleased SDK build locally without touching the committed file. |
-| `vendor.duplicateClasses=fail` in CI | Two copies of a library on the runtime classpath fail the build. |
+| `./gradlew analyzeVendorDependencies` | Shows which vendor JARs your code needs to compile, and the `vendor.compilePackages` to give the distributor. |
+| `vendor.strict=true` in CI | Two copies of a library on the runtime classpath fail the build. |
 
 Everything else has a safe default.
 

@@ -97,3 +97,24 @@ fun moduleDependencies(files: Map<String, ByteArray>, path: String, variant: Str
     val dependencies = variants.single { it["name"] == variant }["dependencies"] as? List<Map<String, Any?>> ?: emptyList()
     return dependencies.map { it["module"] as String }.sorted()
 }
+
+/**
+ * Names of every module a bundle (or module) brings onto the classpath of [variant]: its dependencies, theirs, and so
+ * on, read from the Gradle module metadata files of the distribution. Sorted.
+ */
+@Suppress("UNCHECKED_CAST")
+fun bundleClasspath(files: Map<String, ByteArray>, path: String, variant: String): List<String> {
+    val result = sortedSetOf<String>()
+    val pending = ArrayDeque(listOf(path))
+    while (pending.isNotEmpty()) {
+        val json = JsonSlurper().parseText(String(files.getValue(pending.removeFirst()))) as Map<String, Any?>
+        val variants = json["variants"] as List<Map<String, Any?>>
+        val dependencies = variants.single { it["name"] == variant }["dependencies"] as? List<Map<String, Any?>> ?: emptyList()
+        for (dependency in dependencies) {
+            val module = dependency["module"] as String
+            val version = (dependency["version"] as Map<String, Any?>)["requires"] as String
+            if (result.add(module)) pending.addLast("ivy/${dependency["group"]}/$module-$version/$module-$version.module")
+        }
+    }
+    return result.toList()
+}

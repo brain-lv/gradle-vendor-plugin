@@ -66,7 +66,8 @@ class VendorConsumerSettingsPlugin @Inject constructor(
 ) : Plugin<Settings> {
     override fun apply(settings: Settings) {
         GradleSupport.requireSupported("lv.brain.vendor-consumer")
-        val configs = ConsumerVendorConfig.loadAll(settings)
+        val logger = org.gradle.api.logging.Logging.getLogger(VendorConsumerSettingsPlugin::class.java)
+        val configs = ConsumerVendorConfig.loadAll(settings) { logger.warn("Vendor: $it") }
         val shared = configs.first()
         if (shared.gitExclude) GitExcludeSource.ensure(settings)
 
@@ -355,7 +356,7 @@ open class VendorDistribution internal constructor(
         val target = File(vendorHomeDir, clean)
         require(target.exists()) {
             "vendor.file(s)('$path'): $clean is not in the vendor distribution '$name' ($vendorHomeDir). The distributor " +
-                "packages it only when vendor.zip.include matches it, and a -slim.zip holds only the files of vendor.slimZip.include."
+                "packages it only when vendor.zip.include matches it, and a -slim.zip holds only the files of vendor.zip.slimInclude."
         }
         return target
     }
@@ -424,8 +425,9 @@ open class VendorConsumerExtension @Inject constructor(private val objects: Obje
  * The `lv.brain.vendor-consumer-project` plugin: adds the `vendor` extension ([VendorConsumerExtension]).
  *
  * The settings plugin applies it to every project already; apply it in a `plugins { }` block only to get the type-safe
- * `vendor` accessor in Kotlin build scripts. Also applies the `java` plugin when no Java plugin is applied, and registers
- * the `verify<SourceSet>VendorClasspath` tasks when the clash check is enabled.
+ * `vendor` accessor in Kotlin build scripts. Also applies the `java` plugin when no Java plugin is applied, registers
+ * the `verify<SourceSet>VendorClasspath` tasks when the clash check is enabled, and the `analyze<SourceSet>VendorDependencies`
+ * tasks that report which vendor jars the code needs on the compile classpath.
  */
 class VendorConsumerProjectPlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -442,6 +444,7 @@ class VendorConsumerProjectPlugin : Plugin<Project> {
         if (ctx != null) {
             ext.use(ctx)
             VendorClasspathChecks.register(project, ctx)
+            VendorDependencyAnalysisTasks.register(project, ctx)
         }
     }
 }

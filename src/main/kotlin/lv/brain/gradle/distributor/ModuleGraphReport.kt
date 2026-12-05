@@ -28,20 +28,12 @@ internal class ModuleGraphReport(private val logger: Logger) {
                 rule.patterns.joinToString()
             )
         }
-        if (rules.isNotEmpty() && selection.defaulted.isNotEmpty()) {
-            logger.warn(
-                "Vendor: {} jar(s) match no category include and went to the default category '{}' because " +
-                    "vendor.defaultCategory is set. Remove vendor.defaultCategory to leave them out, or exclude folders " +
-                    "with vendor.scanExcludes. Run with --info to list them.",
-                selection.defaulted.size, fallbackCategory
-            )
-            selection.defaulted.forEach { logger.info("  default category: {}", it) }
-        }
         if (selection.skipped.isNotEmpty()) {
-            logger.lifecycle(
-                "{} jar(s) match no category include and are left out (add an include for them, " +
-                    "or set vendor.defaultCategory to keep them). Run with --info to list them.",
-                selection.skipped.size
+            logger.warn(
+                "Vendor: {} jar(s) match no category and are left out of the distribution: {}. Add an include for them, " +
+                    "collect the rest with a catch-all category (vendor.category.misc=**), or leave folders out with vendor.exclude.",
+                selection.skipped.size,
+                selection.skipped.take(5).joinToString() + if (selection.skipped.size > 5) ", ... (--info lists all)" else ""
             )
             selection.skipped.forEach { logger.info("  skipped: {}", it) }
         }
@@ -50,16 +42,16 @@ internal class ModuleGraphReport(private val logger: Logger) {
     fun excludes(classExcludes: ClassExcludes, jarExcludes: JarExcludes, ignoredJars: Set<String>) {
         if (ignoredJars.isNotEmpty()) {
             logger.lifecycle(
-                "Vendor dependency check: {} jar(s) are left out by vendor.dependencyExcludeJars ({})",
+                "Vendor dependency check: {} jar(s) are left out by vendor.dependencies.ignore ({})",
                 ignoredJars.size, ignoredJars.joinToString()
             )
         }
         classExcludes.unmatched().takeIf { it.isNotEmpty() }?.let {
-            logger.warn("vendor.dependencyExcludeClasses: no class in the selected jars matches {}", it.joinToString())
+            logger.warn("vendor.dependencies.ignore: no class in the selected jars matches {}", it.joinToString())
         }
         jarExcludes.unmatched().takeIf { it.isNotEmpty() }?.let {
             logger.warn(
-                "vendor.dependencyExcludeJars: no selected jar matches {} (the path is relative to the vendor directory)",
+                "vendor.dependencies.ignore: no selected jar matches {} (the path is relative to the vendor directory)",
                 it.joinToString()
             )
         }
@@ -118,7 +110,8 @@ internal object ModuleGraphJson {
         val metaById: Map<String, JarMetadata>,
         val dependsOn: Map<String, Set<String>>,
         val apiDependsOn: Map<String, Set<String>>?,
-        val compileReasons: Map<String, String>?
+        val compileReasons: Map<String, String>?,
+        val jvmVersion: (JarMetadata, RawReferences) -> Int? = { _, raw -> raw.javaVersion }
     )
 
     fun modules(
@@ -150,7 +143,8 @@ internal object ModuleGraphJson {
             "identity" to meta.identity,
             "origin" to meta.origin,
             "sha256" to raw.sha256,
-            "javaVersion" to raw.javaVersion,
+            "javaVersion" to result.jvmVersion(meta, raw),
+            "classJavaVersions" to raw.javaVersions.mapKeys { it.key.toString() },
             "licenses" to meta.licenses,
             "licenseIds" to meta.licenses.map { LicensePolicy.normalize(it) }.distinct(),
             "moduleName" to meta.moduleName,

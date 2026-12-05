@@ -12,6 +12,7 @@ import lv.brain.gradle.support.DistributorSettings
 import lv.brain.gradle.support.Dsl
 import lv.brain.gradle.support.PluginTestBase
 import lv.brain.gradle.support.Scripts
+import lv.brain.gradle.support.bundleClasspath
 import lv.brain.gradle.support.classpath
 import lv.brain.gradle.support.moduleDependencies
 import org.gradle.testkit.runner.TaskOutcome
@@ -62,8 +63,8 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         assertTrue("tools/unmatched-1.0.jar" in files && "$bundles/misc-2026.1.0/misc-2026.1.0.module" in files, why("defaultCategory: ${files.keys}"))
 
         val client = "$bundles/client-2026.1.0/client-2026.1.0.module"
-        assertEquals(listOf("demo-client", "leak"), moduleDependencies(files, client, "apiElements"), why("compile classpath of the bundle"))
-        assertEquals(listOf("commons-lite", "demo-client", "leak"), moduleDependencies(files, client, "runtimeElements"), why("runtime classpath of the bundle"))
+        assertEquals(listOf("demo-client", "leak"), bundleClasspath(files, client, "apiElements"), why("compile classpath of the bundle"))
+        assertEquals(listOf("commons-lite", "demo-client", "leak"), bundleClasspath(files, client, "runtimeElements"), why("runtime classpath of the bundle"))
     }
 
     @Test
@@ -75,8 +76,8 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         val files = distribution()
         val client = "$bundles/client-2026.1.0/client-2026.1.0.module"
         // Leak is only on the compile classpath because Api returns it; with its package excluded nothing promotes it
-        assertEquals(listOf("demo-client"), moduleDependencies(files, client, "apiElements"), why("compile classpath of the bundle"))
-        assertEquals(listOf("commons-lite", "demo-client", "leak"), moduleDependencies(files, client, "runtimeElements"), why("the jar is still packaged"))
+        assertEquals(listOf("demo-client"), bundleClasspath(files, client, "apiElements"), why("compile classpath of the bundle"))
+        assertEquals(listOf("commons-lite", "demo-client", "leak"), bundleClasspath(files, client, "runtimeElements"), why("the jar is still packaged"))
         assertTrue("client/lib/leak-1.0.0.jar" in files && "ivy/lv.brain.vendor.client/leak-1.0.0/leak-1.0.0.module" in files, why(files.keys))
     }
 
@@ -106,7 +107,7 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         assertEquals(listOf("demo-server"), moduleDependencies(files, "$bundles/server-2026.1.0/server-2026.1.0.module", "runtimeElements"), why(files.keys))
         assertEquals(
             listOf("commons-lite", "demo-client", "leak"),
-            moduleDependencies(files, "$bundles/client-2026.1.0/client-2026.1.0.module", "runtimeElements"),
+            bundleClasspath(files, "$bundles/client-2026.1.0/client-2026.1.0.module", "runtimeElements"),
             why(files.keys)
         )
     }
@@ -125,7 +126,7 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         assertTrue(String(files.getValue("ivy/vendor-layout.properties")).contains("compileSplit=true"), why(files.keys))
         assertEquals(
             listOf("demo-client", "leak"),
-            moduleDependencies(files, "$bundles/client-2026.1.0/client-2026.1.0.module", "apiElements"),
+            bundleClasspath(files, "$bundles/client-2026.1.0/client-2026.1.0.module", "apiElements"),
             why("compile classpath of the bundle")
         )
         assertTrue("$bundles/server-2026.1.0/server-2026.1.0.module" in files, why(files.keys))
@@ -146,7 +147,7 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         val files = distribution()
         assertEquals(
             listOf("demo-client"),
-            moduleDependencies(files, "$bundles/client-2026.1.0/client-2026.1.0.module", "apiElements"),
+            bundleClasspath(files, "$bundles/client-2026.1.0/client-2026.1.0.module", "apiElements"),
             why("compile classpath of the bundle")
         )
         assertEquals(

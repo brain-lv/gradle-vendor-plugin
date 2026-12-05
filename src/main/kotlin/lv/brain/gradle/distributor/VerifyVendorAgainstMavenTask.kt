@@ -25,7 +25,10 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import lv.brain.gradle.core.VendorHttp
+import lv.brain.gradle.core.VendorHttpSettings
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
@@ -47,6 +50,10 @@ import org.w3c.dom.Element
  */
 @DisableCachingByDefault(because = "Asks a remote repository")
 abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
+    /** Proxy and extra root certificates for the requests, see [VendorHttpSettings]. */
+    @get:Nested
+    abstract val http: VendorHttpSettings
+
     /** The module graph written by `resolveVendorModules`. */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -76,6 +83,10 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
     @get:Input
     abstract val failOn: ListProperty<String>
 
+    /** The files of released versions kept on this machine (`~/.gradle/caches/vendor-maven`); not set: no cache. */
+    @get:Internal
+    abstract val cacheDir: DirectoryProperty
+
     /** The report folder, by default `build/reports/vendor-maven-check`, with `report.txt` and `report.json`. */
     @get:OutputDirectory
     abstract val reportDir: DirectoryProperty
@@ -93,7 +104,7 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
     fun verify() {
         val modules = VendorIvyDependencyMapper.loadGraph(dependencyGraphFile.get().asFile)
         val root = vendorDir.get().asFile
-        val repository = VendorMavenLookup(repositoryUrl.get())
+        val repository = VendorMavenLookup(repositoryUrl.get(), cacheDir.orNull?.asFile) { http.client(Duration.ofSeconds(20)) }
         val base = defaultGroup.get()
         val (candidates, skipped) = modules.partition { isPublic(it, base) }
 
@@ -141,7 +152,7 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
 
         val failures = MavenCheckFindings.failures(failOn.get().map { it.trim().lowercase() }.toSet(), counts, missingCount, licenseFindings.size)
         if (failures.isNotEmpty()) {
-            throw GradleException("Vendor Maven check failed (vendor.mavenCheck.failOn): ${failures.joinToString("; ")}. See $reportText")
+            throw GradleException("Vendor Maven check failed (vendor.strict): ${failures.joinToString("; ")}. See $reportText")
         }
     }
 
@@ -149,7 +160,7 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
         if (module.groupId == base || module.groupId.startsWith("$base.")) return false
         return when (module.origin) {
             in GroupRule.PUBLISHED_ORIGINS -> true
-            ORIGIN_UNKNOWN -> module.identity == VendorJarScanner.IDENTITY_POM_PROPERTIES || module.identity == VendorJarScanner.IDENTITY_POM_XML
+            ORIGIN_UNKNOWN -> module.identity in VendorJarScanner.PUBLISHED_IDENTITIES
             else -> false
         }
     }
@@ -235,16 +246,40 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
     }
 }
 
-internal class VendorMavenLookup(url: String) {
-    val base: String = url.trimEnd('/')
-    private val client: HttpClient by lazy {
+/**
+ * Reads files of a Maven repository. With [cacheDir], every file of a released version that was found is kept on this
+ * machine (`~/.gradle/caches/vendor-maven/<repository>/<path>`) and read from there afterwards: a released `.pom` or
+ * `.jar.sha1` never changes. Files that were not found and `-SNAPSHOT` versions are always asked for.
+ */
+internal class VendorMavenLookup(
+    url: String,
+    private val cacheDir: File? = null,
+    private val clientFactory: () -> HttpClient = {
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL).build()
     }
+) {
+    val base: String = url.trimEnd('/')
+    private val client: HttpClient by lazy { clientFactory() }
+    private val repositoryCache: File? = cacheDir?.let { File(it, IdentifyCache.fileName(base).removeSuffix(".properties")) }
 
     fun text(path: String): String? {
         val uri = URI("$base/$path")
         if (uri.scheme.equals("file", ignoreCase = true)) return File(uri).takeIf { it.isFile }?.readText()
-        val response = client.send(
+        val cached = repositoryCache?.takeIf { "SNAPSHOT" !in path && ".." !in path }?.let { File(it, path) }
+        if (cached != null && cached.isFile) return cached.readText()
+        return fetch(uri)?.also { body ->
+            if (cached != null) {
+                cached.parentFile.mkdirs()
+                val temp = File(cached.parentFile, "${cached.name}.${ProcessHandle.current().pid()}.tmp")
+                temp.writeText(body)
+                if (!temp.renameTo(cached)) temp.delete()
+            }
+        }
+    }
+
+    private fun fetch(uri: URI): String? {
+        val response = VendorHttp.send(
+            client,
             HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60)).GET().build(),
             HttpResponse.BodyHandlers.ofString()
         )

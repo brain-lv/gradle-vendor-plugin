@@ -27,10 +27,10 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
 * **Missing classes.** `resolveVendorModules` warns when vendor code uses classes that are in no vendor jar and not in the JDK, so a jar the vendor forgot to ship is found at build time, not as a `NoClassDefFoundError` at the customer:
 
   ```
-  Vendor: 3 class(es) in 1 package(s) are used by vendor jars but are in no vendor jar and not in the JDK (Java 17): org.slf4j (3 class(es), used by commons-lite). Add the missing jars to the vendor folder, leave them out with vendor.dependencyExcludeClasses if they are optional, or set vendor.missingClasses=off. --info lists the classes; module-dependencies.json has them under missingClasses.
+  Vendor: 3 class(es) in 1 package(s) are used by vendor jars but are in no vendor jar and not in the JDK (Java 17): org.slf4j (3 class(es), used by commons-lite). Add the missing jars to the vendor folder, leave them out with vendor.dependencies.ignore if they are optional, or add missingClasses to vendor.checks.off. --info lists the classes; module-dependencies.json has them under missingClasses.
   ```
 
-  `vendor.missingClasses=fail` turns it into an error. Classes used only as annotations are not reported.
+  `vendor.strict=true` turns it into an error, `vendor.checks.off=missingClasses` turns it off. Classes used only as annotations are not reported.
 
   Open-source libraries often refer to optional dependencies (Spring Boot, for example, has code for Logback, Tomcat and many more that only runs when they are there). Classes that only open-source jars use (jars marked `open-source`, and jars without a rule that carry their own Maven metadata) are therefore only counted, never failed on:
 
@@ -40,9 +40,23 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
 
   `vendor.missingClasses.scope=all` reports them like the others.
 * **Java version.** Each module declares the Java version its classes need. A project that targets an older Java gets Gradle's own error at once, naming the jar, instead of an `UnsupportedClassVersionError` at runtime.
+
+  Some libraries carry classes for several Java versions outside `META-INF/versions`: built for Java 8, with an optional part compiled for Java 22 that is only loaded on a Java 22 runtime. Such a module declares the version **most of its classes** need, so it is not refused on Java 17; `module-dependencies.json` lists the class count per Java version (`classJavaVersions`), and the build log names each jar whose newest classes need more than it declares. `vendor.jvmVersion` changes the rule for all modules, `vendor.jvmVersion.<module>` for one:
+
+  | Value | Declared Java version |
+  | ----- | ----- |
+  | `main` (default) | the version most classes need; on a tie the newer one |
+  | `lowest` | the version of the oldest classes |
+  | `highest` | the version the newest class needs (the strictest) |
+  | `off` | none: Gradle accepts the jar on any Java |
+  | `8`, `17`, ... | exactly this version |
+
+  ```properties
+  vendor.jvmVersion.term-lib=8        # or in settings.gradle.kts: jvmVersions.put("term-lib", "8")
+  ```
 * **Bill of materials.** `generateVendorSbom` writes a CycloneDX SBOM (`vendor-sbom.cdx.json`) with every vendor jar, its SHA-256, its licenses (from the `pom.xml` or `Bundle-License`), a `pkg:maven` URL when the jar has real coordinates, and the dependencies. It is packaged into every distribution ZIP.
 * **Checksum.** `packageVendorDistribution` writes `vendor-sdk-<version>.zip.sha256` next to the ZIP. Publish it with the ZIP. To prove who built it as well, sign it: see [Signed distributions](#signed-distributions).
-* **Java module path.** Jars that work on the class path can fail on the module path. `resolveVendorModules` warns when one module name (from `module-info` or `Automatic-Module-Name`) is used by several jars, or when a package is split between named modules; `module-dependencies.json` lists every module name and every split package under `jpms`. `vendor.jpmsCheck=fail` makes it an error, `off` turns it off.
+* **Java module path.** Jars that work on the class path can fail on the module path. `resolveVendorModules` warns when one module name (from `module-info` or `Automatic-Module-Name`) is used by several jars, or when a package is split between named modules; `module-dependencies.json` lists every module name and every split package under `jpms`. `vendor.strict=true` makes it an error, `vendor.checks.off=jpms` turns it off.
 * **What changed.** `./gradlew diffVendorDistribution --baseline=<earlier vendor-sdk zip>` (or `vendor.diff.baseline`) lists jars added, removed and changed, new and dropped dependencies, Java version changes, and the public classes, methods and fields that are gone, in `build/reports/vendor-diff/diff.txt` and `diff.json`.
 * **A Maven repository.** `exportVendorMavenRepository` writes every module and bundle as a normal Maven repository (`build/vendor-maven-repo`: jars, slim jars, `pom.xml`, Gradle module metadata, checksums), usable without the consumer plugin. `publishVendorMavenRepository` uploads it with HTTP `PUT` to `vendor.publish.url` (Nexus, Artifactory, or a `file:` folder), with `vendor.publish.username` and the password from the Gradle property `vendor.publish.password` or the environment variable `VENDOR_PUBLISH_PASSWORD`.
 
@@ -62,7 +76,7 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
   }
   ```
 
-  The files must be in the ZIP (`vendor.zip.include`; a slim ZIP holds only `vendor.slimZip.include`).
+  The files must be in the ZIP (`vendor.zip.include`; a slim ZIP holds only `vendor.zip.slimInclude`).
 * **Duplicate classes.** `verifyVendorClasspath` warns when a vendor jar shares classes with another jar of the runtime classpath, for example the vendor's `commons-lite-3.8.jar` and your own copy of the same library under another name:
 
   ```
@@ -70,7 +84,7 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
     commons-lite-3.8.jar (vendor) and lite-copy-1.0.jar: 1 class(es), e.g. org.lite.Lite
   ```
 
-  `vendor.duplicateClasses=fail` makes it an error, `off` turns it off. Only jars of external libraries are compared; your own projects are not built for it.
+  `vendor.strict=true` in the consumer makes it an error, `vendor.checks.off=duplicateClasses` turns it off. Only jars of external libraries are compared; your own projects are not built for it.
 
 ## Checking the vendor jars against Maven Central
 
@@ -82,7 +96,7 @@ The plugin works out the coordinates and dependencies of the vendor jars itself.
 
 It looks up only jars that can be public: those whose rule marks them `open-source` or `vendor-public`, and jars without a rule that carry their own Maven metadata. Jars marked `vendor-private`, and jars that have no real coordinates (the default group), are skipped and never sent anywhere. For each looked-up jar it compares `<group>:<name>:<version>` and the jar's hash with the published one:
 
-* `match`: the vendor ships the published jar. Its published `pom.xml` is then compared with the dependencies the plugin found: a published dependency that the graph does not reach is a finding (add it with `vendor.dependencyAdd`); dependencies found in the code but missing from the published `pom.xml` are listed for information.
+* `match`: the vendor ships the published jar. Its published `pom.xml` is then compared with the dependencies the plugin found: a published dependency that the graph does not reach is a finding (add it with `vendor.dependencies.add`); dependencies found in the code but missing from the published `pom.xml` are listed for information.
 * `differs`: the vendor ships a changed copy (patched, repackaged or rebuilt). A warning names the jar.
 * `not found`: the coordinates are wrong, or the jar is not public after all. Fix the rule, or mark the jar `vendor-private`.
 
@@ -93,7 +107,8 @@ Vendor Maven check against https://repo.maven.apache.org/maven2: 15 jar(s) check
 ```
 
 * `vendor.mavenCheck.url` sets another repository (a Nexus or Artifactory mirror, or a `file:` folder); Maven Central is the default.
-* `vendor.mavenCheck.failOn=differs, notfound, dependencies, licenses` (any of them) turns findings into a build failure, for example in CI.
+* Behind a company proxy, set `vendor.http.proxy` (or the usual `systemProp.https.proxyHost`/`proxyPort`) and, for a proxy that inspects TLS, `vendor.http.trustCerts`; see [Identifying jars in a repository](distributor.md#identifying-jars-in-a-repository-vendoridentify).
+* `vendor.strict=true` turns the `differs`, `dependencies` and `licenses` findings into a build failure, for example in CI; `vendor.checks.off=maven` keeps them warnings even then. (The deprecated `vendor.mavenCheck.failOn` still works and can add `notfound`.)
 * With a [licence policy](#licence-policy), the licences of the published `pom.xml` are checked as well; the report lists them for every jar.
 * The task needs network access to the repository; it is never part of `packageVendorDistribution`.
 
@@ -125,11 +140,10 @@ The licences of the vendor jars come from their `pom.xml` or their manifest (`Bu
 # vendor.properties of the distributor (comma separated, * is a wildcard)
 vendor.licenses.allow=Apache-2.0, MIT, BSD-*, EPL-2.0
 vendor.licenses.deny=GPL-*, AGPL-*
-vendor.licenses.unknown=warn
 ```
 
 * Licence names are matched both as written and as their SPDX id, so `The Apache Software License, Version 2.0` and `https://www.apache.org/licenses/LICENSE-2.0` both count as `Apache-2.0`.
 * A jar passes when one of its licences is allowed and not denied (a dual-licensed jar needs one acceptable licence). Without `allow`, every licence that `deny` does not name is fine.
 * A jar that fails stops `resolveVendorModules` with the list of jars and licences. Jars marked `vendor-private` are not checked.
-* `vendor.licenses.unknown` (`warn`, `fail`, `off`) decides about jars that declare no licence. Many jars name their licence only in the `pom.xml` published to Maven Central: `verifyVendorAgainstMaven` reads it there, checks it against the same policy, and `vendor.mavenCheck.failOn=licenses` makes that an error.
+* Jars that declare no licence are a warning; `vendor.strict=true` makes them an error and `vendor.checks.off=licenses` turns the warning off. Many jars name their licence only in the `pom.xml` published to Maven Central: `verifyVendorAgainstMaven` reads it there, checks it against the same policy, and fails under `vendor.strict` too.
 * The SBOM carries the SPDX id where one is known.
