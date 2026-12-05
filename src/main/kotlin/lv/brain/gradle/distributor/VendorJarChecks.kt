@@ -19,30 +19,89 @@ import org.gradle.api.logging.Logger
 internal const val POM_CHECK_OFF = "off"
 internal const val POM_CHECK_WARN = "warn"
 internal const val POM_CHECK_ADD = "add"
+internal const val POM_CHECK_FAIL = "fail"
 internal const val MISSING_WARN = "warn"
 internal const val MISSING_FAIL = "fail"
 internal const val MISSING_OFF = "off"
 internal const val SCOPE_VENDOR = "vendor"
 internal const val SCOPE_ALL = "all"
 
+private const val MAX_LISTED = 20
+
 internal class VendorJarChecks(
     private val inventory: List<JarMetadata>,
     private val ignoredJars: Set<String>,
     private val logger: Logger
 ) {
-    fun reportDefaultGroups(rootDir: File, defaultGroup: String) {
-        val defaulted = inventory.filter { meta ->
-            meta.identity == VendorJarScanner.IDENTITY_FILE_NAME ||
-                (meta.identity == VendorJarScanner.IDENTITY_MANIFEST && meta.groupId == defaultGroup)
+    /**
+     * Says for every jar where its group came from (`--info`, one line per jar), sums it up in one line, and warns about
+     * the jars whose group could not be recovered: they got the default group.
+     *
+     * @param repository the repository `vendor.identify` searched (`Maven Central` or a URL), or `null` when it is off.
+     */
+    fun reportIdentities(rootDir: File, defaultGroup: String, groupRules: List<GroupRule>, repository: String?) {
+        if (inventory.isEmpty()) return
+        fun path(meta: JarMetadata) = meta.file.relativeTo(rootDir).invariantSeparatorsPath
+        val unrecovered = inventory.filter { isUnrecovered(it, defaultGroup) }.toSet()
+
+        inventory.sortedBy { path(it) }.forEach { meta ->
+            logger.info(
+                "Vendor group: {} -> {}:{}:{} ({})",
+                path(meta), meta.groupId, meta.artifactId, meta.version,
+                if (meta in unrecovered) "not recovered, default group" else howFound(meta, groupRules, repository)
+            )
         }
-        if (defaulted.isEmpty()) return
-        val names = defaulted.map { it.file.relativeTo(rootDir).invariantSeparatorsPath }
-        logger.warn(
-            "Vendor: {} jar(s) got the default group because no pom, manifest group or vendor.rule.<n> names them: {}{}. " +
-                "Give them their real coordinates with a rule such as vendor.rule.1=^(name-prefix.*?)-(\\d.*)\\.jar$ -> <group> " +
-                "open-source, vendor-public or vendor-private.",
-            defaulted.size, names.take(10).joinToString(), if (names.size > 10) ", ..." else ""
+
+        val counts = inventory.filter { it !in unrecovered }.groupingBy { sourceName(it.identity) }.eachCount()
+        val found = counts.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.value} ${it.key}" }
+        logger.lifecycle(
+            "Vendor groups of {} jar(s): {}{} (--info names each jar and where its group came from)",
+            inventory.size, found.ifEmpty { "none recovered" },
+            if (unrecovered.isEmpty()) "" else "; ${unrecovered.size} not recovered"
         )
+        if (unrecovered.isEmpty()) return
+
+        val hint = if (repository == null) {
+            "Look them up by SHA-1 and file name with vendor.identify=central (or settings, or an Artifactory URL), or give"
+        } else {
+            "The Maven search ($repository) did not know them either. Give"
+        }
+        val listed = unrecovered.sortedBy { path(it) }
+        logger.warn(
+            "Vendor: the group of {} jar(s) could not be recovered (no pom.properties or pom.xml in the jar, no Maven search hit, " +
+                "no vendor.rule.<n>, no group in the manifest), so they got a default group under {}:\n{}{}\n" +
+                "{} them their real group with a rule such as vendor.rule.1=^(name-prefix.*?)-(\\d.*)\\.jar$ -> <group> " +
+                "open-source, vendor-public or vendor-private.",
+            listed.size, defaultGroup,
+            listed.take(MAX_LISTED).joinToString("\n") { "  ${path(it)} -> ${it.groupId}:${it.artifactId}:${it.version}" },
+            if (listed.size > MAX_LISTED) "\n  ... and ${listed.size - MAX_LISTED} more (--info lists all)" else "",
+            hint
+        )
+    }
+
+    private fun isUnrecovered(meta: JarMetadata, defaultGroup: String): Boolean =
+        meta.identity == VendorJarScanner.IDENTITY_FILE_NAME ||
+            (meta.identity == VendorJarScanner.IDENTITY_MANIFEST && meta.groupId == defaultGroup)
+
+    private fun howFound(meta: JarMetadata, groupRules: List<GroupRule>, repository: String?): String = when (meta.identity) {
+        VendorJarScanner.IDENTITY_POM_PROPERTIES -> "pom.properties in the jar"
+        VendorJarScanner.IDENTITY_POM_XML -> "pom.xml in the jar"
+        VendorJarScanner.IDENTITY_REPOSITORY_SHA1 -> "Maven search by SHA-1 in ${repository ?: "the repository"}"
+        VendorJarScanner.IDENTITY_REPOSITORY_NAME -> "Maven search by file name in ${repository ?: "the repository"}"
+        VendorJarScanner.IDENTITY_RULE -> VendorJarScanner.matchingRule(meta.file, groupRules)
+            ?.let { (rule, _) -> "vendor.rule ${rule.regex.pattern} -> ${rule.group}" } ?: "a vendor.rule.<n>"
+        VendorJarScanner.IDENTITY_MANIFEST -> "MANIFEST.MF of the jar"
+        else -> meta.identity
+    }
+
+    private fun sourceName(identity: String): String = when (identity) {
+        VendorJarScanner.IDENTITY_POM_PROPERTIES -> "from pom.properties"
+        VendorJarScanner.IDENTITY_POM_XML -> "from pom.xml"
+        VendorJarScanner.IDENTITY_REPOSITORY_SHA1 -> "by Maven search (SHA-1)"
+        VendorJarScanner.IDENTITY_REPOSITORY_NAME -> "by Maven search (file name)"
+        VendorJarScanner.IDENTITY_RULE -> "from vendor.rule"
+        VendorJarScanner.IDENTITY_MANIFEST -> "from the manifest"
+        else -> "from $identity"
     }
 
     fun checkModulePath(mode: String): Map<String, Any> {
@@ -88,7 +147,7 @@ internal class VendorJarChecks(
         if (parts.isEmpty()) return null
         return "Vendor module path check: ${parts.joinToString(" and ")}. Such jars work on the class path, but " +
             "on the Java module path the application fails to start. Keep only one of the jars, or run on the class path " +
-            "and set vendor.jpmsCheck=off. module-dependencies.json lists them under jpms."
+            "and add jpms to vendor.checks.off. module-dependencies.json lists them under jpms."
     }
 
     private fun <V> firstThree(map: Map<String, V>, render: (String, V) -> String): String =
@@ -169,8 +228,8 @@ internal class VendorJarChecks(
         } + if (reported.size > 5) "; ..." else ""
         return "Vendor: ${reported.values.sumOf { it.classes.size }} class(es) in ${reported.size} package(s) are used by vendor jars " +
             "but are in no vendor jar and not in the JDK (Java ${Runtime.version().feature()}): $summary. Add the missing jars " +
-            "to the vendor folder, leave them out with vendor.dependencyExcludeClasses if they are optional, or set " +
-            "vendor.missingClasses=off. --info lists the classes; module-dependencies.json has them under missingClasses."
+            "to the vendor folder, leave them out with vendor.dependencies.ignore if they are optional, or " +
+            "add missingClasses to vendor.checks.off. --info lists the classes; module-dependencies.json has them under missingClasses."
     }
 
     fun checkLicenses(policy: LicensePolicy): Map<String, Any>? {
@@ -182,7 +241,7 @@ internal class VendorJarChecks(
             val message = "Vendor licence policy: ${unknown.size} jar(s) declare no licence in their pom or manifest: " +
                 unknown.take(10).joinToString { it.moduleId } + (if (unknown.size > 10) ", ..." else "") +
                 ". verifyVendorAgainstMaven reads the licences of the published pom.xml; mark the vendor's own jars vendor-private, " +
-                "or set vendor.licenses.unknown=off."
+                "or add licenses to vendor.checks.off."
             if (policy.unknown == MISSING_FAIL) throw GradleException(message)
             logger.warn(message)
         }

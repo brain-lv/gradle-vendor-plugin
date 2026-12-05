@@ -96,7 +96,8 @@ object VendorJarScanner {
         val defaulted = ArrayList<String>()
         for ((jar, relPath) in candidates) {
             val matched = classifier?.invoke(relPath, jar)
-                ?: rules.firstOrNull { it.matches(relPath, vendorDirName) }?.category
+                ?: rules.firstOrNull { !it.catchAll && it.matches(relPath, vendorDirName) }?.category
+                ?: rules.firstOrNull { it.catchAll && it.matches(relPath, vendorDirName) }?.category
             val category = matched ?: fallbackCategory
             if (matched == null && category != null) defaulted += relPath
             if (category == null) skipped += relPath else selected += SelectedJar(jar, relPath, category)
@@ -189,17 +190,22 @@ object VendorJarScanner {
         groupRules: List<GroupRule>
     ): JarCoordinates = identify(jar, facts, category, defaultGroup, defaultVersion, groupRules).first
 
+    /**
+     * The coordinates of a jar and where they come from, in this order: its own `pom.properties` or `pom.xml`, a
+     * `vendor.rule.<n>` (jars a rule matches are not looked up), a repository that holds exactly this file ([found] by
+     * SHA-1), a repository file of the same name ([found] by name), the manifest, and the file name.
+     */
     internal fun identify(
         jar: File,
         facts: JarFacts,
         category: String,
         defaultGroup: String,
         defaultVersion: String,
-        groupRules: List<GroupRule>
+        groupRules: List<GroupRule>,
+        found: FoundIdentity? = null
     ): Pair<JarCoordinates, String> {
         facts.pomProperties?.let { (g, a, v) -> return JarCoordinates(g, a, v) to IDENTITY_POM_PROPERTIES }
         fromPomXml(facts.singlePom)?.let { return it to IDENTITY_POM_XML }
-
         matchingRule(jar, groupRules)?.let { (rule, match) ->
             val artifactName = match.groupValues.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: jar.nameWithoutExtension
             val version = match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
@@ -208,6 +214,8 @@ object VendorJarScanner {
             return JarCoordinates(rule.group, artifactName, version) to IDENTITY_RULE
         }
 
+        if (found?.source == JarIdentities.SHA1) return found.coordinates to IDENTITY_REPOSITORY_SHA1
+        if (found?.source == JarIdentities.NAME) return found.coordinates to IDENTITY_REPOSITORY_NAME
         fromManifest(facts.manifest, jar, defaultGroup)?.let { return it to IDENTITY_MANIFEST }
 
         val group = "$defaultGroup.$category".replace('-', '.')
@@ -223,6 +231,11 @@ object VendorJarScanner {
     internal const val IDENTITY_MANIFEST = "manifest"
     internal const val IDENTITY_RULE = "rule"
     internal const val IDENTITY_FILE_NAME = "file-name"
+    internal const val IDENTITY_REPOSITORY_SHA1 = "repository-sha1"
+    internal const val IDENTITY_REPOSITORY_NAME = "repository-name"
+
+    /** Identities that say the jar is published in a Maven repository under these coordinates. */
+    internal val PUBLISHED_IDENTITIES = setOf(IDENTITY_POM_PROPERTIES, IDENTITY_POM_XML, IDENTITY_REPOSITORY_SHA1)
 
     internal fun parseFileName(jar: File): Pair<String, String?> {
         val match = DEFAULT_FILENAME_REGEX.matchEntire(jar.name)

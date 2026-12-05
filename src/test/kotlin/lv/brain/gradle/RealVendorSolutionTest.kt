@@ -9,6 +9,7 @@ package lv.brain.gradle
 
 import groovy.json.JsonSlurper
 import lv.brain.gradle.support.GradleEnv
+import lv.brain.gradle.support.MavenCentralJars
 import lv.brain.gradle.support.SyntheticJars
 import lv.brain.gradle.support.classpath
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -45,7 +46,6 @@ class RealVendorSolutionTest {
         @TempDir
         lateinit var workspace: Path
 
-        private const val CENTRAL = "https://repo.maven.apache.org/maven2"
 
         private val OPEN_SOURCE = listOf(
             "org.apache.commons:commons-lang3:3.14.0",
@@ -67,22 +67,8 @@ class RealVendorSolutionTest {
 
     private val sdk get() = workspace.resolve("acme-platform-sdk").toFile()
     private val vendor get() = File(sdk, "acme-platform")
-    private val cache = File(System.getProperty("user.dir"), "build/test-maven-cache")
-
-    private fun download(coordinate: String): File {
-        val (group, artifact, version) = coordinate.split(':')
-        val target = File(cache, "$artifact-$version.jar")
-        if (target.isFile) return target
-        val url = "$CENTRAL/${group.replace('.', '/')}/$artifact/$version/$artifact-$version.jar"
-        val response = runCatching {
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL).build()
-                .send(HttpRequest.newBuilder(URI(url)).timeout(Duration.ofMinutes(2)).build(), HttpResponse.BodyHandlers.ofByteArray())
-        }.getOrNull()
-        Assumptions.assumeTrue(response?.statusCode() == 200, "Maven Central is not reachable ($url)")
-        cache.mkdirs()
-        File(cache, "${target.name}.part").apply { writeBytes(response!!.body()) }.renameTo(target)
-        return target
-    }
+    /** A Maven Central jar; skips the tests when Central cannot deliver it (see [MavenCentralJars]). */
+    private fun download(coordinate: String): File = MavenCentralJars.jar(coordinate)
 
     private fun patched(original: File, target: File) {
         target.parentFile.mkdirs()
@@ -165,14 +151,20 @@ class RealVendorSolutionTest {
         assertEquals("unknown", byId.getValue("jackson-databind")["origin"])
         assertTrue("spring-boot" in dependsOn(byId.getValue("acme-web")) && "acme-core" in dependsOn(byId.getValue("acme-web")), "${byId["acme-web"]}")
 
-        assertTrue("got the default group" in output && "ext/legacy-helper.jar" in output, output)
-        assertTrue("spring-core" !in output.substringAfter("got the default group").substringBefore('\n'), output)
+        val warning = output.substringAfter("could not be recovered").substringBefore("Look them up")
+        assertTrue("  ext/legacy-helper.jar -> " in warning, output)
+        assertTrue("spring-core" !in warning, output)
     }
 
     @Test
     @Order(2)
     fun `the Maven check finds the published jars, the patched copy and the published dependencies`() {
-        val output = GradleEnv.build(sdk, "verifyVendorAgainstMaven").output
+        // The check runs against a local copy of the Central files it reads, so a rate limit or an outage of Central
+        // cannot change its answers (the copy is made once, with retries, and skips the test when Central is down).
+        @Suppress("UNCHECKED_CAST")
+        val modules = (JsonSlurper().parse(File(sdk, "build/vendor/module-dependencies.json")) as Map<String, Any?>)["modules"] as List<Map<String, Any?>>
+        val mirror = MavenCentralJars.mirror(modules.map { "${it["groupId"]}:${it["artifactId"]}:${it["version"]}" })
+        val output = GradleEnv.build(sdk, "verifyVendorAgainstMaven", "-Pvendor.mavenCheck.url=${mirror.toURI()}").output
         @Suppress("UNCHECKED_CAST")
         val report = JsonSlurper().parse(File(sdk, "build/reports/vendor-maven-check/report.json")) as Map<String, Any?>
         @Suppress("UNCHECKED_CAST")

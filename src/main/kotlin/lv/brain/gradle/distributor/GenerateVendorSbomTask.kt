@@ -60,7 +60,8 @@ internal object VendorSbom {
 
     private val MAVEN_IDENTITIES = setOf(
         VendorJarScanner.IDENTITY_POM_PROPERTIES, VendorJarScanner.IDENTITY_POM_XML,
-        VendorJarScanner.IDENTITY_MANIFEST, VendorJarScanner.IDENTITY_RULE
+        VendorJarScanner.IDENTITY_MANIFEST, VendorJarScanner.IDENTITY_RULE,
+        VendorJarScanner.IDENTITY_REPOSITORY_SHA1, VendorJarScanner.IDENTITY_REPOSITORY_NAME
     )
 
     fun ref(module: VendorIvyDependencyMapper.ResolvedModule) = "${module.groupId}:${module.artifactId}:${module.version}"

@@ -133,6 +133,23 @@ class VendorConsumerCompileSplitTest {
     }
 
     @Test
+    fun `analyzeVendorDependencies reports the jars the code needs to compile and the ones it does not`() {
+        buildSdk(compilePackages = null)
+        setUpApp()
+
+        val output = gradle(appDir, "analyzeVendorDependencies", "--configuration-cache")
+
+        // App calls api.leak(), so it uses Leak directly too; the suggestion leaves it out, the API of Api brings it
+        assertTrue("the code needs 2 of 3 vendor jar(s) to compile" in output, output)
+        assertTrue("suggested vendor.compilePackages=com.demo.client" in output, output)
+        val report = File(appDir, "build/reports/vendor-dependencies/main.txt").readText()
+        assertTrue("[used] app.App uses com.demo.client.Api" in report, report)
+        assertTrue(":leak:1.0.0" in report.substringBefore("compiling does not need"), report)
+        assertTrue("org.lite:commons-lite:3.8" in report.substringAfter("compiling does not need"), report)
+        assertTrue(File(appDir, "build/reports/vendor-dependencies/main.json").isFile)
+    }
+
+    @Test
     fun `code cannot compile against a runtime only vendor jar`() {
         buildSdk(compilePackages = "com.demo")
         setUpApp(appSource = "package app;\npublic class App { org.lite.Util util; }\n")

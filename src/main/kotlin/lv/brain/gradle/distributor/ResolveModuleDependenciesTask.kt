@@ -15,13 +15,16 @@ import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.core.JarExcludes
 import lv.brain.gradle.core.LicensePolicy
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileTree
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.LocalState
@@ -79,6 +82,37 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
     /** Package prefixes (`com.vendor`) of the jars that are compiled against; empty means all jars are. */
     @get:Input
     abstract val compilePackages: ListProperty<String>
+
+    /**
+     * `public`, `protected`, `package` or `private`: the most hidden members of the compile package classes (and of the
+     * classes their signatures reach) whose signatures put further jars on the compile classpath.
+     */
+    @get:Input
+    abstract val compileVisibility: Property<String>
+
+    /**
+     * Coordinates found for jars by `identifyVendorJars` (by SHA-1 or file name in a repository), or not set.
+     */
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val identitiesFile: RegularFileProperty
+
+    /** The repository `vendor.identify` searches, for the messages (`Maven Central` or its URL); not set when it is off. */
+    @get:Input
+    @get:Optional
+    abstract val identifyRepository: Property<String>
+
+    /**
+     * The Java version a module declares when its classes need different ones: `main` (the version most classes need,
+     * default), `lowest`, `highest`, `off` or a number. See [JvmVersionPolicy].
+     */
+    @get:Input
+    abstract val jvmVersion: Property<String>
+
+    /** Per module name, the same choice as [jvmVersion] (`vendor.jvmVersion.<module>`). */
+    @get:Input
+    abstract val jvmVersionOverrides: MapProperty<String, String>
 
     /** Classes and packages that the dependency check ignores. */
     @get:Input
@@ -161,6 +195,9 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         fallbackCategory.convention("core")
         skipUnclassified.convention(false)
         compilePackages.convention(emptyList())
+        compileVisibility.convention("protected")
+        jvmVersion.convention(JvmVersionPolicy.MAIN)
+        jvmVersionOverrides.convention(emptyMap())
         dependencyExcludeClasses.convention(emptyList())
         dependencyExcludeJars.convention(emptyList())
         dependencyAdd.convention(emptyList())
@@ -172,6 +209,38 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         licenseAllow.convention(emptyList())
         licenseDeny.convention(emptyList())
         licenseUnknown.convention(MISSING_WARN)
+    }
+
+    private fun jvmVersionOf(inventory: List<JarMetadata>): (JarMetadata, RawReferences) -> Int? {
+        val overrides = jvmVersionOverrides.get()
+        val known = inventory.flatMapTo(HashSet()) { listOf(it.moduleId, it.artifactId) }
+        val unknown = overrides.keys.filter { it !in known }
+        if (unknown.isNotEmpty()) {
+            logger.warn("vendor.jvmVersion.<module>: no module is named {}; use the module names of module-dependencies.json", unknown.sorted().joinToString())
+        }
+        val mixed = java.util.TreeMap<String, String>()
+        return { meta, raw ->
+            val mode = overrides[meta.moduleId] ?: overrides[meta.artifactId] ?: jvmVersion.get()
+            val versions = raw.javaVersions
+            val selected = JvmVersionPolicy.select(versions, mode)
+            val newest = versions.keys.maxOrNull()
+            if (versions.size > 1 && mixed.put(meta.moduleId, "") == null) {
+                val log: (String, Array<Any?>) -> Unit = if (selected != null && newest != null && selected < newest) {
+                    { text, args -> logger.lifecycle(text, *args) }
+                } else {
+                    { text, args -> logger.info(text, *args) }
+                }
+                log(
+                    "Vendor: {} has classes for several Java versions ({}); it declares {} ({}). " +
+                        "Change it with vendor.jvmVersion.{}=main|lowest|highest|off|<version>",
+                    arrayOf(
+                        meta.moduleId, versions.entries.joinToString { "Java ${it.key}: ${it.value} class(es)" },
+                        selected?.let { "Java $it" } ?: "no Java version", mode, meta.artifactId
+                    )
+                )
+            }
+            selected
+        }
     }
 
     /** Selects the jars, resolves their dependencies and writes [dependencyGraphFile]. */
@@ -194,14 +263,15 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
             return
         }
 
-        val inventory = VendorInventory.build(selection, defaultOrg.get(), defaultVersion.get(), groupRules.get(), logger)
+        val identities = identitiesFile.orNull?.asFile?.let(JarIdentities::read).orEmpty()
+        val inventory = VendorInventory.build(selection, defaultOrg.get(), defaultVersion.get(), groupRules.get(), logger, identities)
         val classExcludes = ClassExcludes(dependencyExcludeClasses.get())
         val jarExcludes = JarExcludes(dependencyExcludeJars.get(), rootDir.name)
         val ignoredJars: Set<String> = inventory
             .filter { jarExcludes.excludes(it.file.relativeTo(rootDir).invariantSeparatorsPath) }
             .mapTo(LinkedHashSet()) { it.moduleId }
         val checks = VendorJarChecks(inventory, ignoredJars, logger)
-        checks.reportDefaultGroups(rootDir, defaultOrg.get())
+        checks.reportIdentities(rootDir, defaultOrg.get(), groupRules.get(), identifyRepository.orNull)
 
         val cache = JarScanCache(scanCacheDir.orNull?.asFile)
         val references = ConcurrentHashMap<String, RawReferences>()
@@ -214,9 +284,15 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         graph.reportSharedClasses()
         graph.collectEdges()
 
-        val compileReasons = graph.classifyCompileJars(compilePackages.get())
+        val compileReasons = graph.classifyCompileJars(compilePackages.get(), ApiVisibility.parse(compileVisibility.get()))
         val addedByHand = graph.applyOverrides(dependencyAdd.get(), dependencyRemove.get())
         val pomFindings = if (pomCheck.get() != POM_CHECK_OFF) graph.checkPoms(pomCheck.get() == POM_CHECK_ADD, addedByHand) else null
+        if (pomCheck.get() == POM_CHECK_FAIL && !pomFindings.isNullOrEmpty()) {
+            throw GradleException(
+                "Vendor pom check: ${pomFindings.size} dependency(ies) used by the code of jars with a pom.xml are not in " +
+                    "the pom.xml (vendor.strict). Add them with vendor.dependencies.add, set vendor.pomCheck=add, or add pom to vendor.checks.off."
+            )
+        }
         val licenses = checks.checkLicenses(LicensePolicy(licenseAllow.get(), licenseDeny.get(), licenseUnknown.get()))
         val jpms = if (jpmsCheck.get() != MISSING_OFF) checks.checkModulePath(jpmsCheck.get()) else null
         val missing = if (missingClasses.get() != MISSING_OFF) {
@@ -237,7 +313,10 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         }
 
         val modules = ModuleGraphJson.modules(
-            ModuleGraphJson.Graph(topologicalOrder, inventory.associateBy { it.moduleId }, reduction.edges, apiEdges, compileReasons),
+            ModuleGraphJson.Graph(
+                topologicalOrder, inventory.associateBy { it.moduleId }, reduction.edges, apiEdges, compileReasons,
+                jvmVersionOf(inventory)
+            ),
             graph, rootDir, ::referencesOf
         )
         ModuleGraphJson.write(
@@ -249,6 +328,8 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
                 "topologicalOrder" to topologicalOrder,
                 "compileSplit" to (compileReasons != null),
                 "compilePackages" to compilePackages.get(),
+                "compileVisibility" to compileVisibility.get(),
+                "jvmVersion" to jvmVersion.get(),
                 "dependencyExcludes" to mapOf(
                     "classes" to dependencyExcludeClasses.get(),
                     "jars" to dependencyExcludeJars.get(),

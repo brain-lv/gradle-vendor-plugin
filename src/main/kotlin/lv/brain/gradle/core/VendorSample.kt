@@ -18,10 +18,11 @@ internal object VendorSample {
 
     enum class Role(val pluginId: String) { DISTRIBUTOR("lv.brain.vendor-distributor"), CONSUMER("lv.brain.vendor-consumer") }
 
-    fun check(settings: Settings, role: Role) {
+    /** @param dslKeys the keys the settings block sets. */
+    fun check(settings: Settings, role: Role, dslKeys: Set<String> = emptySet()) {
         val file = File(settings.rootDir, "vendor.properties")
         val local = File(settings.rootDir, "vendor.local.properties")
-        if (!file.exists() && !local.exists() && !configuredElsewhere(settings, role)) {
+        if (!file.exists() && !local.exists() && "vendor.version" !in dslKeys && !configuredElsewhere(settings, role)) {
             file.writeText(sample(role))
             throw GradleException(
                 "No vendor.properties was found, so the ${role.pluginId} plugin created a sample at $file.\n" +
@@ -71,20 +72,31 @@ internal object VendorSample {
 
             # Optional: categories. Each category becomes one bundle that consumers add with vendor.bundle("<name>").
             # The value lists folders below vendor.dir or Ant-style patterns, comma separated. A jar goes into the first
-            # category that matches it; jars that match none are left out.
+            # category that matches it; jars that match none are left out with a warning; a
+            # catch-all category such as vendor.category.misc=** collects them, after all other categories.
             # Without any category line, every jar goes into one bundle named "core".
             #vendor.category.client=client
             #vendor.category.server=server
+
+            # Tip: ./gradlew initVendorDistributor looks at the jars of vendor.dir and writes suggested categories, group
+            # rules and compile packages to build/vendor/vendor.properties.suggested. It runs even while this is the sample.
 
             # Optional, recommended for large SDKs: the Java packages of the vendor's own API, comma separated.
             # Only jars with classes in these packages (and the jars their public API needs) are on the compile classpath
             # of consumers; all other jars are runtime only, which keeps compilation fast and the classpath small.
             #vendor.compilePackages=com.example.vendor
 
+            # Optional: look up jars without Maven metadata by SHA-1 and file name: central (Maven Central), settings
+            # (the Artifactory of settings.gradle) or an Artifactory URL. Gives them their real group and version.
+            #vendor.identify=central
+
             # Optional: compile against API-only copies of the compile jars (-slim.jar). Runtime keeps the full jars.
             #vendor.slimJars=true
 
-            # More options (signing, checks, ZIP contents, patches): $DOCS
+            # Optional, for CI: every check fails the build instead of warning.
+            #vendor.strict=true
+
+            # More options (dependency fixes, ZIP contents, signing, patches, network): $DOCS
             """.trimIndent() + "\n"
         Role.CONSUMER -> """
             # ---------------------------------------------------------------------------------------------------------
@@ -113,6 +125,9 @@ internal object VendorSample {
 
             # Optional: a token for a server that needs one (better given as the environment variable VENDOR_AUTH_TOKEN).
             #vendor.authToken=
+
+            # Optional, for CI: every check (such as classes a vendor jar shares with another jar) fails the build.
+            #vendor.strict=true
 
             # More options (several vendors, checks, caching): $DOCS
             """.trimIndent() + "\n"

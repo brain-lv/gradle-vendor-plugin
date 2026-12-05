@@ -42,7 +42,9 @@ class DeliveryChecksTest {
         excludeClasses: List<String> = emptyList(),
         scope: String = "vendor",
         allow: List<String> = emptyList(),
-        deny: List<String> = emptyList()
+        deny: List<String> = emptyList(),
+        jvmVersion: String = "main",
+        jvmVersions: Map<String, String> = emptyMap()
     ): Map<String, Any?> {
         val project = ProjectBuilder.builder().withProjectDir(tempDir).build()
         val task = project.tasks.register("resolveDeps", ResolveModuleDependenciesTask::class.java) {
@@ -54,6 +56,8 @@ class DeliveryChecksTest {
             this.missingClassesScope.set(scope)
             this.licenseAllow.set(allow)
             this.licenseDeny.set(deny)
+            this.jvmVersion.set(jvmVersion)
+            this.jvmVersionOverrides.set(jvmVersions)
         }.get()
         task.resolveDependencies()
         return JsonSlurper().parse(graphFile()) as Map<String, Any?>
@@ -81,7 +85,7 @@ class DeliveryChecksTest {
         assertEquals(listOf("org.slf4j"), (resolve(excludeClasses = listOf("org.optional"))["missingClasses"] as List<Map<String, Any?>>).map { it["package"] })
         assertNull(resolve(missing = "off")["missingClasses"])
         val failure = assertThrows(GradleException::class.java) { resolve(missing = "fail") }
-        assertTrue("org.slf4j" in failure.message.orEmpty() && "vendor.missingClasses" in failure.message.orEmpty(), failure.message)
+        assertTrue("org.slf4j" in failure.message.orEmpty() && "vendor.checks.off" in failure.message.orEmpty(), failure.message)
     }
 
     @Test
@@ -101,6 +105,40 @@ class DeliveryChecksTest {
         assertEquals(17, module(json, "lic")["javaVersion"])
         assertEquals(listOf("Apache-2.0"), module(json, "lic")["licenses"])
         assertEquals(RawReferenceScanner.sha256(File(vendorDir, "new-1.0.jar")), module(json, "new")["sha256"])
+    }
+
+    @Test
+    fun `a jar built for an old Java with a few classes for a new one declares the version most classes need`() {
+        // like a terminal library built for Java 8 that carries an optional provider compiled for Java 22
+        jar(
+            "term-1.0.jar",
+            cls("t/A", classVersion = Opcodes.V1_8), cls("t/B", classVersion = Opcodes.V1_8), cls("t/C", classVersion = Opcodes.V1_8),
+            cls("t/ffm/D", classVersion = Opcodes.V22)
+        )
+        jar("plain-1.0.jar", cls("p/P"))
+
+        val json = resolve()
+        assertEquals(8, module(json, "term")["javaVersion"])
+        assertEquals(mapOf("8" to 3, "22" to 1), module(json, "term")["classJavaVersions"])
+        assertEquals(17, module(json, "plain")["javaVersion"])
+
+        assertEquals(22, module(resolve(jvmVersion = "highest"), "term")["javaVersion"])
+        assertEquals(8, module(resolve(jvmVersion = "highest", jvmVersions = mapOf("term" to "lowest")), "term")["javaVersion"])
+        assertEquals(11, module(resolve(jvmVersions = mapOf("term" to "11")), "term")["javaVersion"])
+        assertNull(module(resolve(jvmVersion = "off"), "plain")["javaVersion"])
+    }
+
+    @Test
+    fun `the java version policy picks main, lowest, highest, off or a fixed version`() {
+        val versions = mapOf(8 to 300, 22 to 12)
+        assertEquals(8, JvmVersionPolicy.select(versions, "main"))
+        assertEquals(22, JvmVersionPolicy.select(mapOf(8 to 1, 22 to 1), "main"), "a tie goes to the newer version")
+        assertEquals(8, JvmVersionPolicy.select(versions, "lowest"))
+        assertEquals(22, JvmVersionPolicy.select(versions, "highest"))
+        assertNull(JvmVersionPolicy.select(versions, "off"))
+        assertEquals(17, JvmVersionPolicy.select(versions, "17"))
+        assertEquals("main", JvmVersionPolicy.normalize("Majority", "k"))
+        assertThrows(IllegalArgumentException::class.java) { JvmVersionPolicy.normalize("newest", "k") }
     }
 
     @Test

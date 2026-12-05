@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import lv.brain.gradle.support.MavenCentralJars
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -58,6 +60,7 @@ class VendorPluginEndToEndTest {
 
     private lateinit var sharedTestKitDir: File
     private lateinit var builtDistributionZip: File
+    private var consumerBuilt = false
 
     @BeforeAll
     fun initWorkspace() {
@@ -232,7 +235,7 @@ class VendorPluginEndToEndTest {
     @Test
     @Order(2)
     fun `02 consumer downloads zip slowly via wiremock with progress, compiles with slim jars and runs tests with full jars`() {
-        assertTrue(::builtDistributionZip.isInitialized && builtDistributionZip.exists())
+        Assumptions.assumeTrue(::builtDistributionZip.isInitialized && builtDistributionZip.exists(), "test 01 built no distribution")
 
         val slowDownloadMs = System.getProperty("slowDownloadMs")?.toIntOrNull() ?: 20_000
         val zipBytes = builtDistributionZip.readBytes()
@@ -416,10 +419,12 @@ class VendorPluginEndToEndTest {
                     ":app-server:test",
                     "--info",
                     "--console=rich",
-                    "--stacktrace"
+                    "--stacktrace",
+                    *MavenCentralJars.GRADLE_RETRY_ARGUMENTS
                 )
                 .forwardOutput()
-                .build()
+                .run()
+            MavenCentralJars.skipIfUnavailable(result)
             val elapsedMillis = System.currentTimeMillis() - startMillis
 
             assertEquals(TaskOutcome.SUCCESS, result.task(":app-server:verifySlimAndRuntimeClasspaths")?.outcome)
@@ -434,6 +439,7 @@ class VendorPluginEndToEndTest {
             )
 
             wireMock.verify(1, getRequestedFor(urlEqualTo("/dist/vendor-sdk-2026.1.0.zip")))
+            consumerBuilt = true
         } finally {
             wireMock.stop()
         }
@@ -443,6 +449,7 @@ class VendorPluginEndToEndTest {
     @Order(3)
     fun `03 switching git branch version back and forth reuses versioned gradle cache with zero redownload`() {
         val consumerDir = workspaceDir.resolve("vendor-consumer-repo").toFile()
+        Assumptions.assumeTrue(consumerBuilt, "test 02 did not build the consumer, so there is nothing to be up to date")
         val zipBytes = builtDistributionZip.readBytes()
         val v2ZipBytes = repackageZipForVersion(builtDistributionZip, "2026.1.0", "2026.2.0")
 
@@ -501,8 +508,9 @@ class VendorPluginEndToEndTest {
                 .withProjectDir(consumerDir)
                 .withTestKitDir(sharedTestKitDir)
                 .withPluginClasspath()
-                .withArguments(":app-server:compileJava", "--stacktrace")
-                .build()
+                .withArguments(":app-server:compileJava", "--stacktrace", *MavenCentralJars.GRADLE_RETRY_ARGUMENTS)
+                .run()
+            MavenCentralJars.skipIfUnavailable(switchToV2)
             assertEquals(TaskOutcome.UP_TO_DATE, switchToV2.task(":app-server:compileJava")?.outcome)
 
             File(consumerDir, "vendor.properties").writeText(
@@ -517,8 +525,9 @@ class VendorPluginEndToEndTest {
                 .withProjectDir(consumerDir)
                 .withTestKitDir(sharedTestKitDir)
                 .withPluginClasspath()
-                .withArguments(":app-server:test", "--stacktrace")
-                .build()
+                .withArguments(":app-server:test", "--stacktrace", *MavenCentralJars.GRADLE_RETRY_ARGUMENTS)
+                .run()
+            MavenCentralJars.skipIfUnavailable(switchBackToV1)
             assertEquals(TaskOutcome.UP_TO_DATE, switchBackToV1.task(":app-server:test")?.outcome)
 
             wireMock.verify(0, getRequestedFor(urlEqualTo("/dist/vendor-sdk-2026.1.0.zip")))
@@ -552,18 +561,9 @@ class VendorPluginEndToEndTest {
         return baos.toByteArray()
     }
 
+    /** Copies a Maven Central jar into [targetDir]; skips the test when Central cannot deliver it (see [MavenCentralJars]). */
     private fun downloadMavenJar(group: String, artifact: String, version: String, targetDir: File) {
-        val targetFile = File(targetDir, "$artifact-$version.jar")
-        if (targetFile.exists()) return
-
-        val groupPath = group.replace('.', '/')
-        val url = "https://repo1.maven.org/maven2/$groupPath/$artifact/$version/$artifact-$version.jar"
-        val client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()
-        val request = HttpRequest.newBuilder().uri(URI.create(url)).GET().build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofFile(targetFile.toPath()))
-        require(response.statusCode() == 200) {
-            "Failed to download $url (HTTP ${response.statusCode()})"
-        }
+        MavenCentralJars.jar(group, artifact, version).copyTo(File(targetDir, "$artifact-$version.jar"), overwrite = true)
     }
 
     private fun createCustomVendorJar(targetJar: File, entryPath: String, internalClassName: String) {

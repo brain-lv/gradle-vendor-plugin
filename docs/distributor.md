@@ -22,6 +22,26 @@ vendor-sdk-repo/
 
 ```
 
+### Getting started (`initVendorDistributor`)
+
+Most distributions need only six keys: `vendor.version`, `vendor.dir`, `vendor.category.<name>`, `vendor.rule.<n>`,
+`vendor.compilePackages` and `vendor.identify`. Everything else is [advanced](reference.md#distributor-properties-vendorproperties)
+and has a sensible default.
+
+To start from the jars you have rather than from an empty file, apply the plugin (Step 2) and run
+
+```
+./gradlew initVendorDistributor
+```
+
+It works even while `vendor.properties` is still the generated sample, and writes `build/vendor/vendor.properties.suggested`:
+
+* one `vendor.category.<name>` per top folder of the vendor folder;
+* a `vendor.rule.<n>` for the jars that name no group of their own (they would otherwise get `<vendor.defaultGroup>.<category>`), with the main package of their classes as the group;
+* `vendor.compilePackages`, guessed from the largest package of the jars without Maven metadata (the vendor's own code).
+
+Review it, copy what fits into `vendor.properties`, and run `./gradlew vendorReport` to see the result. Nothing else is changed.
+
 ### Step 1: Configure `vendor.properties`
 
 Create `vendor.properties` in the root of your distributor repository (on the first run without one, the plugin creates a sample for you, see [The first run](../README.md#the-first-run)):
@@ -30,19 +50,29 @@ Create `vendor.properties` in the root of your distributor repository (on the fi
 # Required: version of the packaged ZIP and generated bundles
 vendor.version=2026.1.0
 
-# Optional: base group name for generated bundles (defaults to lv.brain.vendor)
-vendor.defaultGroup=lv.brain.vendor
-
 # Optional: custom folder path if your JARs aren't in ./vendor
 # vendor.dir=third-party-jars
 
-# Optional: generate smaller compile-only JARs (-slim.jar)
-vendor.slimJars=true
+# Optional: categories, one bundle each (or use category(...) in settings.gradle.kts)
+vendor.category.client=client/lib
+vendor.category.server=server/lib
 
 # Optional: group for custom JARs that carry no Maven coordinates of their own
 vendor.rule.1=^custom-(.+)-(\d+.*)\.jar$ -> lv.brain.vendor.custom
 
+# Optional: only the vendor's API jars (and what their API needs) on the consumers' compile classpath
+vendor.compilePackages=com.vendor
+
+# Optional: find the real coordinates of jars without Maven metadata on Maven Central
+vendor.identify=central
+
+# Optional, for CI: every check fails instead of warning
+# vendor.strict=true
+
 ```
+
+A key the plugin does not know is reported with the closest known one (`Unknown key vendor.compilePackage in
+vendor.properties, did you mean vendor.compilePackages?`).
 
 ### Step 2: Configure `settings.gradle.kts`
 
@@ -83,7 +113,7 @@ rootProject.name = 'vendor-sdk-distributor'
 vendorDistributor {
     slimJars = true
     // vendorDir = new File(rootDir, 'vendor')      // default: <root>/vendor
-    // defaultCategory = 'core'                     // keep jars that match no category instead of leaving them out
+    // property 'vendor.publish.url', 'https://repo.acme.com/vendor'   // any vendor.* key
 
     category('client') {
         include 'client/lib/**'
@@ -92,10 +122,20 @@ vendorDistributor {
     category('server') {
         include 'server/lib/**', '**/shared/*.jar'  // several patterns in one call
     }
+
+    category('misc') {
+        include '**'                                // catch-all: the jars no other category takes
+    }
 }
 ```
 
-Full control with a closure (it runs first; return `null` to let the `include` patterns and `defaultCategory` decide; a closure disables up-to-date checks and the configuration cache for the vendor tasks):
+Every `vendor.*` key can be set in this block with `property(key, value)`; the most used ones also have a typed name
+(`slimJars`, `compilePackages`, `identify`, `strict`, `exclude`, `zip`, ..., see the DSL column of the
+[reference](reference.md#the-settings-block-vendordistributor-)). A typed property wins over every other source;
+`property(...)` wins over `vendor.local.properties` and `vendor.properties` but not over `-P`, `-D` and environment
+variables, so a developer or CI can still override it.
+
+Full control with a closure (it runs first; return `null` to let the `include` patterns decide; a closure disables up-to-date checks and the configuration cache for the vendor tasks):
 
 ```groovy
 vendorDistributor {
@@ -109,17 +149,17 @@ vendorDistributor {
 
 * Patterns are Ant-style (like Gradle's own `include(...)`) and relative to the vendor directory: `*` stays inside one folder, `**` matches any number of folders (including none), `{a,b}` and `[abc]` are supported.
 * `client/lib/**`, `**/client/**`, `client/**/*.jar`, plain `client/lib` and `client/lib/` all select the jars below `client/lib`. A leading `./` or `<vendor dir name>/` (e.g. `vendor/client/**`) is ignored.
-* Only jars matched by an `include` become modules and are put into a bundle. Jars that match nothing are not modules (the build log says how many) but are still packaged as plain files; set `vendor.defaultCategory` (or `defaultCategory.set("...")` in the DSL) if they should be kept in a catch-all bundle instead. When `vendor.defaultCategory` is set together with category includes, the build log warns how many jars landed in the default category.
-* The generated `ivy/` folder, a top-level `build/` folder and hidden folders and files (`.gradle`, `.vendor`, `.git`, `.idea`, ...) are never scanned or packaged. Leave out more with `vendor.scanExcludes` (folder names or Ant-style patterns, comma separated) or `scanExcludes.add("tools/legacy")` in the DSL.
+* Only jars matched by an `include` become modules and are put into a bundle. Jars that match nothing are not modules but are still packaged as plain files, and the build warns about them (naming the first few). To keep them in a bundle, add a catch-all category: `vendor.category.misc=**` or `category("misc") { include("**") }`. A catch-all category is matched after every other category, whatever its name or position, so it only takes what the others leave.
+* The generated `ivy/` folder, a top-level `build/` folder and hidden folders and files (`.gradle`, `.vendor`, `.git`, `.idea`, ...) are never scanned or packaged. Leave out more with `vendor.exclude` (folder names or Ant-style patterns, comma separated) or `exclude.add("tools/legacy")` in the DSL.
 * A category that matches no jar prints a warning with its patterns, so typos are visible.
 * If you declare no category at all, every jar goes into the `core` bundle.
-* Categories declared in the `vendorDistributor` block are checked before `vendor.category.<name>` entries of `vendor.properties`; the first category whose include matches a jar wins.
+* Categories declared in the `vendorDistributor` block are checked before `vendor.category.<name>` entries of `vendor.properties`; the first category whose include matches a jar wins (catch-all categories last).
 * A jar that exists at several paths with the same coordinates is packaged once and belongs to every category it was found in.
 * `include(...)` only means "select these jars" **inside** `category("…") { }`. Anywhere else in `settings.gradle.kts` (directly in `vendorDistributor { }`, or after it) it is Gradle's own project include and would create a bogus project such as `:client/lib/**`; the plugin stops with an explanatory message when that happens.
 
 #### How a jar's `group:artifact:version` is chosen
 
-The plugin uses, in this order: the Maven metadata a jar carries (`pom.properties`, `pom.xml`), then the first `vendor.rule.<n>` that matches the file name, then the jar's manifest, and finally the file name with the group `<vendor.defaultGroup>.<category>`.
+The plugin uses, in this order: the Maven metadata a jar carries (`pom.properties`, `pom.xml`), then the first `vendor.rule.<n>` that matches the file name, then, with [`vendor.identify`](#identifying-jars-in-a-repository-vendoridentify), a repository that holds exactly this file (found by its SHA-1), then a repository file with the same name, then the jar's manifest, and finally the file name with the group `<vendor.defaultGroup>.<category>`.
 
 Many real SDKs ship open-source jars without Maven metadata (the Spring jars, for example, have only a manifest that names no group) next to the vendor's own jars that carry nothing at all. Map them with rules on the file name, and say what each one is:
 
@@ -141,11 +181,54 @@ vendor.rule.4=^(acme-[a-z-]+?)(?:-(\d[\w.]*))?\.jar$ -> com.acme.platform vendor
 * Without a version in the file name, the version comes from the manifest, else `vendor.version`.
 * The origin is recorded in `module-dependencies.json` and in the SBOM. Jars without a rule have the origin `unknown`.
 * Only `open-source` and `vendor-public` jars, and jars without a rule that carry their own Maven metadata, are looked up in a Maven repository (see [Checking the vendor jars against Maven Central](delivery-checks.md#checking-the-vendor-jars-against-maven-central)); `vendor-private` jars never leave the build.
-* Every jar that still ends up in the default group is named in a warning, so none is left unmapped by accident:
+* `resolveVendorModules` sums up where the groups came from, and `--info` adds one line per jar with its coordinates and the way they were found (`pom.properties in the jar`, `pom.xml in the jar`, `Maven search by SHA-1 in Maven Central`, `Maven search by file name in ...`, the matching `vendor.rule`, `MANIFEST.MF of the jar`):
 
   ```
-  Vendor: 1 jar(s) got the default group because no pom, manifest group or vendor.rule.<n> names them: ext/legacy-helper.jar. Give them their real coordinates with a rule such as vendor.rule.1=^(name-prefix.*?)-(\d.*)\.jar$ -> <group> open-source, vendor-public or vendor-private.
+  Vendor groups of 15 jar(s): 9 from pom.properties, 3 by Maven search (SHA-1), 2 from vendor.rule; 1 not recovered (--info names each jar and where its group came from)
+  Vendor group: lib/spring-core-6.1.3.jar -> org.springframework:spring-core:6.1.3 (Maven search by SHA-1 in Maven Central)
   ```
+
+* Every jar whose group could not be recovered, and so ended up in the default group, is named in a warning, so none is left unmapped by accident:
+
+  ```
+  Vendor: the group of 1 jar(s) could not be recovered (no pom.properties or pom.xml in the jar, no Maven search hit, no vendor.rule.<n>, no group in the manifest), so they got a default group under lv.brain.vendor:
+    ext/legacy-helper.jar -> lv.brain.vendor.core:legacy-helper:1.0.0
+  Look them up by SHA-1 and file name with vendor.identify=central (or settings, or an Artifactory URL), or give them their real group with a rule such as vendor.rule.1=^(name-prefix.*?)-(\d.*)\.jar$ -> <group> open-source, vendor-public or vendor-private.
+  ```
+
+#### Identifying jars in a repository (`vendor.identify`)
+
+Manifests are often not a reliable source: vendors put a product name with a build tag into `Implementation-Title` (`acme-client-nightly-build`), use a placeholder group or copy the manifest of another library. Maven Central knows better. With `vendor.identify=central` the task `identifyVendorJars` asks Central's search API for every jar that carries no Maven metadata of its own:
+
+1. by the jar's **SHA-1**: a hit means Central holds exactly this file, so its coordinates are certain (identity `repository-sha1`). This wins over the manifest.
+2. by the jar's **file name** (`<name>-<version>.jar`), when the SHA-1 is unknown (the vendor rebuilt or patched the jar): the coordinates are taken when all hits agree (identity `repository-name`).
+
+Jars a `vendor.rule.<n>` matches are not looked up at all: a rule is the fastest and surest way to name a jar.
+
+```properties
+# vendor.properties of the distributor
+vendor.identify=central
+# behind a company proxy (or set systemProp.https.proxyHost/proxyPort in gradle.properties)
+vendor.http.proxy=proxy.acme.com:3128
+# the proxy's root certificate, if it inspects TLS
+vendor.http.trustCerts=certs/acme-proxy-ca.pem
+```
+
+* **Maven Central by default.** The search goes to `https://search.maven.org`, which knows every artifact on Central, not only what a company mirror happens to have cached. A JFrog/Artifactory remote repository that proxies Central does not help here: its search API only sees the files someone already downloaded through it.
+* **Your own Artifactory** is still possible, for jars that are only there (internal uploads): `vendor.identify=https://acme.jfrog.io/artifactory`, or `vendor.identify=settings` to take the first Artifactory repository of `settings.gradle(.kts)` with its `credentials { }`. It is searched with Artifactory's REST API (`api/search/checksum`, `api/search/artifact`), which needs a user who may read the repositories; set `vendor.identify.username` and the Gradle property `vendor.identify.password` (or `VENDOR_IDENTIFY_PASSWORD`; a password without a user name is sent as a Bearer token).
+* **Proxy and certificates** (`vendor.http.*`) apply to every request the distributor tasks make themselves: `identifyVendorJars`, `verifyVendorAgainstMaven` and `publishVendorMavenRepository`. Without `vendor.http.proxy` the JVM's proxy settings are used, so `systemProp.https.proxyHost` and `systemProp.https.proxyPort` in `gradle.properties` work as for the rest of Gradle, `nonProxyHosts` included. `vendor.http.trustCerts` adds root certificates to the JDK's: PEM files (several certificates in one file are fine), DER files, or `.jks`/`.p12` trust stores.
+* **A proxy that wants a password**: `vendor.http.proxyUser` and the Gradle property `vendor.http.proxyPassword` (or `VENDOR_HTTP_PROXY_PASSWORD`). The JDK does not send Basic credentials to a proxy for `https://` URLs unless `gradle.properties` contains `systemProp.jdk.http.auth.tunneling.disabledSchemes=` (empty).
+* A rate limit (HTTP 429) or a temporary server error (502, 503, 504) is retried up to 3 times, waiting as long as the server's `Retry-After` asks (at most 15 seconds) or 1, 2 and 4 seconds; the same holds for `verifyVendorAgainstMaven`, which also keeps the `.pom` and `.jar.sha1` files of released versions it read in `~/.gradle/caches/vendor-maven/` and does not download them again.
+* Only the SHA-1 and the file name are sent. Jars a `vendor.rule.<n>` matches are never looked up, and neither are jars with their own `pom.properties` or `pom.xml`.
+* The answers are kept in `build/vendor/jar-identities.properties` (`<sha1>=<group>:<name>:<version> sha1|name`, `-` when the repository does not know the jar), so each jar is asked for once; `./gradlew identifyVendorJars --refresh` asks again. `resolveVendorModules` runs it first and needs no network itself.
+* **A cache on this machine.** Every answer is also kept in `~/.gradle/caches/vendor-identify/` (one file per search repository), shared by all builds and projects of the machine: a jar that was found once is recognised from then on, also after `clean` or in another checkout, without a request. A hit is kept for good (the same bytes always have the same coordinates); "not known" is believed for 7 days, then asked again. `--refresh` bypasses the cache; deleting the folder is safe.
+* **A rule instead of a search.** Jars found by a search are named in a warning, with ready `vendor.rule.<n>` lines (one per group, for files named `<name>-<version>.jar`) to add to `vendor.properties`. With them the jars are recognised by their file name, on every machine and without network:
+
+  ```
+  Vendor identify: 3 jar(s) were recognised by a search for their SHA-1 (...). To recognise them without a search, add these lines to vendor.properties ...
+    vendor.rule.4=^(spring-core|spring-beans)-(\d[^/]*)\.jar$ -> org.springframework open-source
+  ```
+* A jar identified by SHA-1 counts as published: `verifyVendorAgainstMaven` checks it, and the SBOM gives it a Maven `purl`.
 
 A jar that carries several Maven descriptors (a fat or shaded jar with the `pom.properties` and `pom.xml` of every library inside it) is identified by its manifest or file name instead, and its dependencies are found from its code.
 
@@ -170,11 +253,35 @@ vendorDistributor {                     vendorDistributor {
 This is where the compile-time gain is: hundreds of jars leave the compile classpath of every consumer (in the [sample](../samples/README.md), 4 of 16 jars are compiled against).
 
 * A jar with classes in `com.vendor` or a subpackage is a **compile jar**. `com.vend` does not match `com.vendor`.
-* Jars that the public API of a compile jar needs are added to the compile classpath automatically, so compiling against a bundle does not fail with `class file for ... not found`.
+* Jars that the API of the compile package classes needs are added to the compile classpath automatically, so compiling against a bundle does not fail with `class file for ... not found`. The API is followed class by class, see [below](#which-jars-the-api-needs-vendorcompilevisibility).
 * If javac still needs a jar that is not added automatically, add a package of that jar to `vendor.compilePackages`.
 * Every other jar is **runtime only**: a bundle puts it on the runtime classpath but not on the compile classpath, and no slim jar is generated for it.
 * `resolveVendorModules` reports how many jars ended up on each side (`--info` lists them), and warns if the packages match nothing.
 * Without the setting nothing changes: every jar is on both classpaths.
+
+#### Which jars the API needs (`vendor.compileVisibility`)
+
+Starting from the classes in `vendor.compilePackages`, the plugin follows every class their signatures use: the superclass and interfaces, and the types of fields, method parameters, return values and declared exceptions, including generic type arguments. The classes reached are followed in turn, in whichever jar they are, and every jar that holds one of them goes on the compile classpath. Only the classes reached count: a third-party jar is added for the types the vendor API exposes from it, not because of the rest of its own API, and a jar is not added because an unrelated class in the same jar uses something. Method bodies never count.
+
+Which members count is set by `vendor.compileVisibility`; a member counts when both it and its class are at least that visible:
+
+| Value | Members whose signatures count |
+| ----- | ----- |
+| `public` | public members of public classes |
+| `protected` (default) | public and protected members: what code outside the vendor packages, including subclasses, can use |
+| `package` (`package-private`) | also package-private members and classes, for code that lives in the vendor's packages |
+| `private` | every member, private ones included |
+
+```properties
+vendor.compilePackages=com.acme.platform.core,com.acme.platform.bo
+vendor.compileVisibility=public
+```
+
+`module-dependencies.json` records for every compile jar why it is one (`compileReason`, e.g. `exposed by acme-core: protected API of com.acme.platform.core.Trade uses org.example.time.Instant`), and `--info` prints the same. To find good packages for `vendor.compilePackages`, run [`analyzeVendorDependencies`](consumer.md#which-vendor-jars-your-code-needs-to-compile) in a consumer project: it lists the vendor packages its code uses.
+
+#### Bundles list only the top modules
+
+A bundle (`vendor.bundle("client")`) depends on the modules of its category that no other module of the category already brings in. A module that another module of the bundle depends on, directly or further down, is reached through that module, so it is not listed a second time; the compile classpath and the runtime classpath are worked out separately. The classpaths are the same as before, but the dependency tree in the IDE and in `dependencies` no longer shows every module both at the top and again below another one (`(*)`).
 
 The consumer plugin needs no change in the build scripts: `implementation vendor.bundle('client')` now simply resolves a smaller compile classpath. A runtime-only module can still be compiled against when it is named explicitly, which is what happens when a project declares the same `group:artifact:version` itself.
 
@@ -233,18 +340,22 @@ The selected variant is `apiElements` (`org.gradle.usage = java-api`); its file 
 ```properties
 # vendor.properties of the distributor (comma separated Ant-style patterns or folder names)
 vendor.zip.include=client, server, docs
-vendor.zip.exclude=docs/internal, **/*.log
+vendor.exclude=docs/internal, **/*.log
 ```
 
 ```kotlin
 // or in settings.gradle.kts
 vendorDistributor {
-    distributionZip { include("client", "server", "docs"); exclude("docs/internal", "**/*.log") }
+    exclude.addAll("docs/internal", "**/*.log")
+    distributionZip { include("client", "server", "docs") }
 }
 ```
 
+`vendor.exclude` leaves files out of everything: they are neither scanned nor packaged. `distributionZip { exclude(...) }`
+leaves files out of the full ZIP only.
+
 * `vendor.zip.include` defaults to every file (`**`; a single `*` means the same). The jars of the categories are packaged even when the patterns leave them out, so the distribution always works.
-* **Slim ZIP.** With `vendor.slimZip=true` (or `slimZip.set(true)`), `packageVendorSlimDistribution` builds `vendor-sdk-<version>-slim.zip` as well, and `packageVendorDistribution` runs it too. It holds only the jars of the categories, `ivy/`, `module-dependencies.json` and `vendor-sbom.cdx.json`, plus the files of `vendor.slimZip.include` / `vendor.slimZip.exclude` (DSL: `slimDistributionZip { include(...); exclude(...) }`). Not to be confused with `vendor.slimJars`, which makes the `-slim.jar` files used for compiling.
+* **Slim ZIP.** `vendor.zip` chooses the ZIPs: `full` (default), `both` or `slim` (DSL: `zip.set("both")`). With `both` or `slim`, `packageVendorSlimDistribution` builds `vendor-sdk-<version>-slim.zip`, and `packageVendorDistribution` runs it; with `slim` the full ZIP is not built. The slim ZIP holds only the jars of the categories, `ivy/`, `module-dependencies.json` and `vendor-sbom.cdx.json`, plus the files of `vendor.zip.slimInclude` (DSL: `slimDistributionZip { include(...) }`). Not to be confused with `vendor.slimJars`, which makes the `-slim.jar` files used for compiling.
 * Consumers use either ZIP the same way: point `vendor.url` or `vendor.localZip` at the `-slim.zip` to use it. The two are unpacked into separate folders (`<version>` and `<version>-slim`), so switching between them never mixes their contents.
 * A changed file that is packaged runs `packageVendorDistribution` again; the other tasks stay up to date.
 
@@ -314,36 +425,37 @@ after:   1 -> 2, 3        2 -> 4     3 -> 4
 Sometimes a class or a jar must not take part: a legacy package that references half of the SDK, a shaded copy, a test-only jar, or a helper class that closes a circular dependency. The distributor can exclude them:
 
 ```properties
-# vendor.properties of the distributor (comma separated)
-vendor.dependencyExcludeClasses=com.vendor.legacy, com.vendor.util.Internal*, org.shaded.**
-vendor.dependencyExcludeJars=client/lib/legacy-, tools/, **/test-*.jar
+# vendor.properties of the distributor (comma separated classes, packages and jars)
+vendor.dependencies.ignore=com.vendor.legacy, com.vendor.util.Internal*, org.shaded.**, client/lib/legacy-, tools/, **/test-*.jar
 ```
 
 ```kotlin
 // or in settings.gradle.kts
 vendorDistributor {
-    dependencyExcludeClasses.add("com.vendor.legacy")
-    dependencyExcludeJars.add("client/lib/legacy-")
+    dependencies { ignore("com.vendor.legacy", "client/lib/legacy-") }
 }
 ```
 
 ```groovy
 // or in settings.gradle (Groovy)
 vendorDistributor {
-    dependencyExcludeClasses = ['com.vendor.legacy']
-    dependencyExcludeJars = ['client/lib/legacy-']
+    dependencies { ignore 'com.vendor.legacy', 'client/lib/legacy-' }
 }
 ```
 
+An entry with a `/` or ending in `.jar` is a jar; any other entry is a class or package. (Before 3.1 these were two
+keys, `vendor.dependencyExcludeClasses` and `vendor.dependencyExcludeJars`; they still work and print a deprecation
+warning.)
+
 An excluded class or jar is **invisible**: it is treated as if it did not exist in the vendor folder, in both directions. What it references creates no dependency, and what references it creates no dependency on the jar that holds it. The jars are still packaged and still belong to their categories; only the dependency check ignores them.
 
-**Classes** (`vendor.dependencyExcludeClasses`) are named like in Java source, with dots (`com/vendor/Foo` and `com/vendor/Foo.class` work as well):
+**Classes** are named like in Java source, with dots (`com/vendor/Foo` and `com/vendor/Foo.class` work as well):
 
 * `com.vendor.Foo` excludes that class and its inner classes (`Foo$Inner`), nothing else. `com.vendor.FooBar` stays.
 * `com.vendor.shaded` excludes everything in that package and below it. `com.vendor.shadedother` stays.
 * `*` stands for any characters inside one name segment, `**` for any characters including dots, `?` for one character: `com.*.internal`, `com.vendor.Old*`, `org.**.impl`.
 
-**Jars** (`vendor.dependencyExcludeJars`) are matched against the path of the jar below the vendor directory, with forward slashes:
+**Jars** are matched against the path of the jar below the vendor directory, with forward slashes:
 
 * A pattern without wildcards is a **prefix** of that path: `client/lib/legacy-` excludes `client/lib/legacy-1.0.jar` and `client/lib/legacy-tools-2.jar`; `tools/` excludes every jar below `tools`.
 * A pattern with wildcards is an Ant style pattern, as in the category includes: `**/legacy-*.jar`, `server/lib/{old,ancient}-*.jar`. A comma inside `{ }` belongs to the pattern.
@@ -354,7 +466,7 @@ What it does and does not change:
 * Dependencies and circular dependencies caused only by the excluded classes and jars disappear, and the compile classpath follows.
 * Which jars are compile jars because they define a class in `vendor.compilePackages` is **not** changed by an exclusion. An excluded class or jar in a compile package still makes its jar a compile jar.
 * `resolveVendorModules` names the excluded jars and warns about every pattern that matched nothing, which is nearly always a typo.
-* Only the distributor decides this, in `vendor.properties` or in the `vendorDistributor` block (the block wins when both set a list). Consumers have nothing to configure.
+* Only the distributor decides this, in `vendor.properties` or in the `vendorDistributor` block (the block wins when both set the list). Consumers have nothing to configure.
 
 ## Fixing dependencies by hand
 
@@ -362,25 +474,27 @@ The dependencies between vendor jars come from each jar's `pom.xml` or, without 
 
 ```properties
 # vendor.properties of the distributor (comma separated, from->to)
-vendor.dependencyAdd=app-core->commons-lite
-vendor.dependencyRemove=app-ui->legacy-tools
+vendor.dependencies.add=app-core->commons-lite
+vendor.dependencies.remove=app-ui->legacy-tools
 ```
 
 ```kotlin
 // or in settings.gradle.kts
 vendorDistributor {
-    dependencyAdd.add("app-core->commons-lite")
-    dependencyRemove.add("app-ui->legacy-tools")
+    dependencies {
+        add("app-core->commons-lite")
+        remove("app-ui->legacy-tools")
+    }
 }
 ```
 
 * An added dependency counts like one listed in a `pom.xml`, so it is never the one dropped to break a circle.
 * An unknown name fails the build and lists the known ones; a removed dependency that was not found is a warning.
 
-A `pom.xml` is trusted as it is: a jar with one is not read for its code. To find what a `pom.xml` leaves out, turn on the pom check (`vendor.pomCheck=true`, or `pomCheck.set(true)` in the settings block). It reads those jars too and prints the line to add, without changing anything (`vendor.pomCheck=add` adds them instead):
+A `pom.xml` is trusted as it is: a jar with one is not read for its code. To find what a `pom.xml` leaves out, turn on the pom check (`vendor.pomCheck=warn`, or `pomCheck.set("warn")` in the settings block). It reads those jars too and prints the line to add, without changing anything (`vendor.pomCheck=add` adds them instead; under `vendor.strict` a finding fails the build):
 
 ```
-Vendor pom check: app-core uses commons-lite (4 reference(s), e.g. com.acme.Core -> org.lite.Lite), which its pom.xml does not list. If app-core needs it, add vendor.dependencyAdd=app-core->commons-lite
+Vendor pom check: app-core uses commons-lite (4 reference(s), e.g. com.acme.Core -> org.lite.Lite), which its pom.xml does not list. If app-core needs it, add vendor.dependencies.add=app-core->commons-lite, or set vendor.pomCheck=add
 ```
 
 ## Troubleshooting: circular vendor jar dependencies
@@ -402,5 +516,5 @@ Breaking circular vendor JAR dependency: alpha -> beta
 * `(that class is defined in several jars ...)` means a shaded or duplicated copy, which can create dependencies that are not real. Remove the copy or keep both jars in the same category. A jar that carries its own copy of a class always uses that copy, so the copy never makes it depend on another jar.
 * Classes that are defined in more than one jar are summed up in one line, `Vendor: <n> class(es) are defined in more than one jar (...)`; `--info` lists the jars and examples, and `module-dependencies.json` has them under `sharedClasses`.
 * `(matched by artifactId only, the groupId differs)` is a pom dependency that was linked by artifact name alone.
-* If one class is the only reason for a dependency that should not exist, exclude it with `vendor.dependencyExcludeClasses` (see above).
+* If one class is the only reason for a dependency that should not exist, ignore it with `vendor.dependencies.ignore` (see above).
 * The warning is only printed when `resolveVendorModules` actually runs; `--rerun` forces the task to run again.

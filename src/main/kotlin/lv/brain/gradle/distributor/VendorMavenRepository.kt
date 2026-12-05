@@ -19,7 +19,9 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
+import lv.brain.gradle.core.VendorHttpSettings
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
@@ -110,6 +112,10 @@ abstract class ExportVendorMavenRepositoryTask : DefaultTask() {
  */
 @DisableCachingByDefault(because = "Uploads files to a remote repository")
 abstract class PublishVendorMavenRepositoryTask : DefaultTask() {
+    /** Proxy and extra root certificates for the requests, see [VendorHttpSettings]. */
+    @get:Nested
+    abstract val http: VendorHttpSettings
+
     /** The repository written by `exportVendorMavenRepository`. */
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -146,7 +152,7 @@ abstract class PublishVendorMavenRepositoryTask : DefaultTask() {
             val dir = File(uri)
             files.forEach { (path, file) -> file.copyTo(File(dir, path), overwrite = true) }
         } else {
-            val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).followRedirects(HttpClient.Redirect.NORMAL).build()
+            val client = http.client(Duration.ofSeconds(30))
             val auth = username.orNull?.let { user ->
                 "Basic " + Base64.getEncoder().encodeToString("$user:${password.orNull.orEmpty()}".toByteArray())
             }
@@ -171,7 +177,7 @@ abstract class PublishVendorMavenRepositoryTask : DefaultTask() {
 
 internal object VendorMavenLayout {
     fun write(modules: List<ResolvedModule>, vendorRoot: File, ivyRoot: File, out: File, version: String, bundleGroup: String): Int {
-        val compileIds = modules.filter { it.compile }.mapTo(HashSet()) { it.moduleId }
+        val roots = BundleRoots(modules)
         val versionsByArtifact = sortedMapOf<String, MutableSet<String>>()
 
         for (module in modules) {
@@ -181,7 +187,7 @@ internal object VendorMavenLayout {
             File(vendorRoot, module.jarRelativePath).copyTo(jar, overwrite = true)
             val slimSource = File(ivyRoot, "${module.groupId}/$base/$base-slim.jar")
             val slim = if (module.compile && slimSource.isFile) File(dir, "$base-slim.jar").also { slimSource.copyTo(it, overwrite = true) } else null
-            val apiDeps = module.apiDependsOn ?: if (module.compile) module.dependsOn.filter { it.moduleId in compileIds } else module.dependsOn
+            val apiDeps = roots.apiDependencies(module)
             val apiKeys = apiDeps.mapTo(HashSet()) { "${it.groupId}:${it.artifactId}" }
 
             File(dir, "$base.pom").writeText(pom(module.groupId, module.artifactId, module.version, null, module.dependsOn, apiKeys, module.licenses))
@@ -197,11 +203,14 @@ internal object VendorMavenLayout {
             .toSortedMap()
         for ((category, items) in bundles) {
             val dir = dir(out, bundleGroup, category, version)
-            val deps = items.sortedBy { it.moduleId }.map { ResolvedDep(it.moduleId, it.groupId, it.artifactId, it.version) }
-            val api = deps.filter { it.moduleId in compileIds }
+            fun dep(it: ResolvedModule) = ResolvedDep(it.moduleId, it.groupId, it.artifactId, it.version)
+            val runtimeRoots = roots.runtimeRoots(items).map(::dep)
+            val api = roots.apiRoots(items).map(::dep)
+            // the pom lists both: the api roots in the compile scope, the other runtime roots in the runtime scope
+            val deps = (runtimeRoots + api).distinctBy { it.moduleId }.sortedBy { it.moduleId }
             val apiKeys = api.mapTo(HashSet()) { "${it.groupId}:${it.artifactId}" }
             File(dir, "$category-$version.pom").writeText(pom(bundleGroup, category, version, "pom", deps, apiKeys, emptyList()))
-            File(dir, "$category-$version.module").writeText(moduleJson(MavenComponent(bundleGroup, category, version, null), MavenVariant(null, api), MavenVariant(null, deps)))
+            File(dir, "$category-$version.module").writeText(moduleJson(MavenComponent(bundleGroup, category, version, null), MavenVariant(null, api), MavenVariant(null, runtimeRoots)))
             versionsByArtifact.getOrPut("$bundleGroup:$category") { sortedSetOf() } += version
         }
 

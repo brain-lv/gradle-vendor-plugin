@@ -124,30 +124,48 @@ internal class ModuleGraphBuilder(
         }
     }
 
-    fun classifyCompileJars(packages: List<String>): Map<String, String>? {
+    /**
+     * Decides which jars consumers compile against (`vendor.compilePackages`).
+     *
+     * A jar that defines a class in one of [packages] is a compile jar. From those classes the API is followed class by
+     * class: every class a signature at most as hidden as [visibility] uses (supertypes, field types, method parameters,
+     * return types and exceptions) is needed by javac, and so is its jar; the classes reached are followed in turn, in
+     * every jar. Only the classes reached count, so a third-party jar is added for what the vendor API exposes of it and
+     * not for the rest of its own API.
+     */
+    fun classifyCompileJars(packages: List<String>, visibility: Int = ApiVisibility.PROTECTED): Map<String, String>? {
         val prefixes = CompilePackages.internalPrefixes(packages)
         if (prefixes.isEmpty()) return null
 
         val compile = LinkedHashMap<String, String>()
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<Pair<String, String>>()
         for (meta in inventory) {
-            val example = meta.definedClasses.filter { cls -> prefixes.any { cls.startsWith(it) } }.minOrNull() ?: continue
+            val inPackages = meta.definedClasses.filter { cls -> prefixes.any { cls.startsWith(it) } }
+            val example = inPackages.minOrNull() ?: continue
             compile[meta.moduleId] = "defines ${example.replace('/', '.')}, which is in a compile package"
+            if (meta.moduleId in ignoredJars) continue
+            for (cls in inPackages.sorted()) {
+                if (classExcludes.excludes(cls)) continue
+                if (visited.add(cls)) queue.addLast(cls to meta.moduleId)
+            }
         }
         val fromPackages = compile.size
+        val levelName = ApiVisibility.name(visibility)
 
-        val queue = ArrayDeque(compile.keys)
         while (queue.isNotEmpty()) {
-            val moduleId = queue.removeFirst()
+            val (cls, moduleId) = queue.removeFirst()
             val meta = byId.getValue(moduleId)
-            if (moduleId in ignoredJars) continue
-            for ((target, reference) in ApiReferenceScanner.scan(referencesOf(meta), owners, moduleId, classExcludes::excludes)) {
-                val text = "public API of ${reference.fromClass.replace('/', '.')} uses ${reference.toClass.replace('/', '.')}"
-                if (edges.getValue(moduleId).add(target)) strength.add(moduleId, target, 1)
-                evidence.add(moduleId, target, text)
-                if (target !in compile) {
-                    compile[target] = "exposed by $moduleId: $text"
-                    queue.addLast(target)
+            for (target in referencesOf(meta).signatureTargets(cls, visibility)) {
+                if (classExcludes.excludes(target)) continue
+                val owner = owners[target] ?: continue
+                if (owner != moduleId) {
+                    val text = "$levelName API of ${cls.replace('/', '.')} uses ${target.replace('/', '.')}"
+                    if (edges.getValue(moduleId).add(owner)) strength.add(moduleId, owner, 1)
+                    evidence.add(moduleId, owner, text)
+                    if (owner !in compile) compile[owner] = "exposed by $moduleId: $text"
                 }
+                if (visited.add(target)) queue.addLast(target to owner)
             }
         }
 
@@ -159,9 +177,9 @@ internal class ModuleGraphBuilder(
             )
         }
         logger.lifecycle(
-            "Vendor compile classpath: {} of {} jar(s) ({} from the compile packages, {} added because their public API " +
+            "Vendor compile classpath: {} of {} jar(s) ({} from the compile packages, {} added because their {} API " +
                 "needs them), {} runtime only",
-            compile.size, inventory.size, fromPackages, compile.size - fromPackages, inventory.size - compile.size
+            compile.size, inventory.size, fromPackages, compile.size - fromPackages, levelName, inventory.size - compile.size
         )
         compile.entries.drop(fromPackages).forEach { (id, reason) -> logger.info("  promoted to compile: {} ({})", id, reason) }
         return compile
@@ -176,7 +194,7 @@ internal class ModuleGraphBuilder(
         val unknown = (adds + removes).flatMap { listOf(it.first, it.second) }.filter { it !in known }.distinct()
         if (unknown.isNotEmpty()) {
             throw GradleException(
-                "vendor.dependencyAdd / vendor.dependencyRemove name unknown module(s): ${unknown.joinToString()}. " +
+                "vendor.dependencies.add / vendor.dependencies.remove name unknown module(s): ${unknown.joinToString()}. " +
                     "Use the module names of module-dependencies.json: " +
                     known.take(MAX_LISTED).joinToString() + if (known.size > MAX_LISTED) ", ..." else ""
             )
@@ -185,19 +203,19 @@ internal class ModuleGraphBuilder(
         if (contradicting.isNotEmpty()) {
             throw GradleException(
                 "These dependencies are both added and removed: ${contradicting.joinToString { "${it.first}->${it.second}" }}. " +
-                    "Keep each one in vendor.dependencyAdd or in vendor.dependencyRemove only."
+                    "Keep each one in vendor.dependencies.add or in vendor.dependencies.remove only."
             )
         }
         for ((from, to) in adds) {
             addedByHand.getOrPut(from) { HashSet() }.add(to)
             edges.getOrPut(from) { LinkedHashSet() }.add(to)
             strength.declare(from, to)
-            evidence.add(from, to, "added by vendor.dependencyAdd")
+            evidence.add(from, to, "added by vendor.dependencies.add")
         }
         val unmatched = removes.filterNot { (from, to) -> edges[from]?.remove(to) == true }
         if (unmatched.isNotEmpty()) {
             logger.warn(
-                "vendor.dependencyRemove: {} is not a found dependency, so nothing was removed",
+                "vendor.dependencies.remove: {} is not a found dependency, so nothing was removed",
                 unmatched.joinToString { "${it.first}->${it.second}" }
             )
         }
@@ -243,7 +261,7 @@ internal class ModuleGraphBuilder(
     private fun warnPomCheck(meta: JarMetadata, target: String, hit: ScanHit, example: String) {
         logger.warn(
             "Vendor pom check: {} uses {} ({} reference(s), e.g. {}), which its pom.xml does not list. " +
-                "If {} needs it, add vendor.dependencyAdd={}->{}, or set vendor.pomCheck=add",
+                "If {} needs it, add vendor.dependencies.add={}->{}, or set vendor.pomCheck=add",
             meta.moduleId, target, hit.count, example, meta.moduleId, meta.moduleId, target
         )
     }
