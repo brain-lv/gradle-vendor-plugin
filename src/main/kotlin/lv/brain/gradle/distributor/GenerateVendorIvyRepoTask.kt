@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.core.CategoryRule
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileTree
@@ -35,15 +36,22 @@ abstract class GenerateVendorIvyRepoTask : DefaultTask() {
     @get:Internal
     abstract val vendorDir: DirectoryProperty
 
-    /** Folders and files below [vendorDir] that are never scanned, see [VendorDistributorSettingsExtension.scanExcludes]. */
+    /** Folders and files below [vendorDir] that are never scanned, see [VendorDistributorSettingsExtension.exclude]. */
     @get:Input
     abstract val scanExcludes: ListProperty<String>
+
+    /**
+     * When not empty, only the jars one of these categories takes are read and fingerprinted; jars outside every
+     * category are ignored. Empty: every jar (a default category, or a custom classifier).
+     */
+    @get:Input
+    abstract val scannedCategories: ListProperty<CategoryRule>
 
     /** The jars below [vendorDir] that are scanned; the generated `ivy/` folder is not included. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val vendorJars: FileTree
-        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes)
+        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes, scannedCategories)
 
     /** Where [ivyDir] lies inside [vendorDir]; the generated metadata refers to the jars relative to it. */
     @get:Input

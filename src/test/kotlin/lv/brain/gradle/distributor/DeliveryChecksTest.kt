@@ -44,7 +44,8 @@ class DeliveryChecksTest {
         allow: List<String> = emptyList(),
         deny: List<String> = emptyList(),
         jvmVersion: String = "main",
-        jvmVersions: Map<String, String> = emptyMap()
+        jvmVersions: Map<String, String> = emptyMap(),
+        ignore: List<String> = emptyList()
     ): Map<String, Any?> {
         val project = ProjectBuilder.builder().withProjectDir(tempDir).build()
         val task = project.tasks.register("resolveDeps", ResolveModuleDependenciesTask::class.java) {
@@ -58,6 +59,7 @@ class DeliveryChecksTest {
             this.licenseDeny.set(deny)
             this.jvmVersion.set(jvmVersion)
             this.jvmVersionOverrides.set(jvmVersions)
+            this.ignoreClasses.set(ignore)
         }.get()
         task.resolveDependencies()
         return JsonSlurper().parse(graphFile()) as Map<String, Any?>
@@ -267,5 +269,29 @@ class DeliveryChecksTest {
         assertEquals(listOf("plain"), policy["unknown"])
         assertEquals(listOf("GPL-3.0"), module(resolve(), "lic")["licenseIds"])
     }
-}
 
+    @Test
+    fun `ignored classes make no dependency, are not missing and do not count for the Java version`() {
+        jar(
+            "term-1.0.jar",
+            cls("t/A", classVersion = Opcodes.V1_8),
+            cls("t/ffm/D", classVersion = Opcodes.V22, bodyUses = "b/B"),
+            cls("t/ffm/E", classVersion = Opcodes.V22, bodyUses = "org/absent/Thing")
+        )
+        jar("b-1.0.jar", cls("b/B"))
+
+        val plain = resolve(jvmVersion = "highest")
+        assertEquals(22, module(plain, "term")["javaVersion"])
+        assertTrue("b" in dependsOn(module(plain, "term")), "${module(plain, "term")}")
+        assertEquals(listOf("org.absent"), (plain["missingClasses"] as List<*>).map { (it as Map<*, *>)["package"] })
+
+        val ignored = resolve(jvmVersion = "highest", ignore = listOf("t.ffm"))
+        assertEquals(8, module(ignored, "term")["javaVersion"])
+        assertEquals(mapOf("8" to 1), module(ignored, "term")["classJavaVersions"])
+        assertTrue("b" !in dependsOn(module(ignored, "term")), "${module(ignored, "term")}")
+        assertTrue((ignored["missingClasses"] as List<*>?).isNullOrEmpty(), "${ignored["missingClasses"]}")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun dependsOn(module: Map<String, Any?>): List<Any?> = (module["dependsOn"] as List<Map<String, Any?>>).map { it["moduleId"] }
+}

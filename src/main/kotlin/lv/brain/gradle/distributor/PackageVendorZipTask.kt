@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.core.CategoryRule
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -45,15 +46,22 @@ abstract class PackageVendorZipTask : DefaultTask() {
     @get:Internal
     abstract val vendorDir: DirectoryProperty
 
-    /** Folders and files below [vendorDir] that are never packaged, see [VendorDistributorSettingsExtension.scanExcludes]. */
+    /** Folders and files below [vendorDir] that are never packaged, see [VendorDistributorSettingsExtension.exclude]. */
     @get:Input
     abstract val scanExcludes: ListProperty<String>
+
+    /**
+     * When not empty, only the jars one of these categories takes are read and fingerprinted; jars outside every
+     * category are ignored. Empty: every jar (a default category, or a custom classifier).
+     */
+    @get:Input
+    abstract val scannedCategories: ListProperty<CategoryRule>
 
     /** The jars below [vendorDir] that were scanned; those of a category are copied into the ZIP. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val vendorJars: FileTree
-        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes)
+        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes, scannedCategories)
 
     /** Ant-style patterns of further files of [vendorDir] to package; `*` alone means everything. */
     @get:Input

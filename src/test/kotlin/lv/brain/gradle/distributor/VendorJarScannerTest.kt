@@ -97,7 +97,7 @@ class VendorJarScannerTest {
             )
         )
 
-        assertEquals(JarCoordinates("lv.brain.vendor", "org.example.engine", "3.20.0.v20201027-1526"), identify(jar))
+        assertEquals(JarCoordinates("org.example", "org.example.engine", "3.20.0.v20201027-1526"), identify(jar))
     }
 
     @Test
@@ -126,7 +126,7 @@ class VendorJarScannerTest {
                 )
             )
 
-            assertEquals(JarCoordinates("lv.brain.vendor", "lv.brain.editor", "5.6.7"), identify(jar), "vendor id '$vendorId'")
+            assertEquals(JarCoordinates("lv.brain", "lv.brain.editor", "5.6.7"), identify(jar), "vendor id '$vendorId'")
         }
     }
 
@@ -271,11 +271,74 @@ class VendorJarScannerTest {
         assertEquals("open-source", rule.origin)
         assertEquals("vendor-public", lv.brain.gradle.core.GroupRule.parse("vendor.rule.4", "^x$ -> g vendor-public").origin)
         assertEquals(JarCoordinates("org.springframework", "spring-core", "6.1.3"), identify(jar, groupRules = listOf(rule)))
-        assertEquals(JarCoordinates("lv.brain.vendor", "spring-core", "6.1.3"), identify(jar))
+        assertEquals(JarCoordinates("org.springframework.core", "spring-core", "6.1.3"), identify(jar))
         val noVersion = lv.brain.gradle.core.GroupRule.parse("vendor.rule.2", "^(acme-[a-z]+)(?:-(\\d.*))?\\.jar$ -> com.acme vendor")
         val acme = File(tempDir, "acme-core.jar").also { SyntheticJars.write(it, mapOf("com/acme/A.class" to SyntheticJars.clazz("com/acme/A"))) }
         assertEquals(JarCoordinates("com.acme", "acme-core", "9.9.9"), identify(acme, groupRules = listOf(noVersion)))
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> { lv.brain.gradle.core.GroupRule.parse("vendor.rule.3", "^x$ -> g maybe") }
     }
-}
 
+    @Test
+    fun `a manifest without a group gets one guessed from the module name or the packages`() {
+        fun identity(file: File) = VendorJarScanner.identify(file, VendorJarScanner.readFacts(file), "core", "lv.brain.vendor", "1.0", emptyList())
+
+        val byModule = jar(
+            "lib/client-api-2.1.jar",
+            mapOf("Implementation-Title" to "client-api", "Implementation-Version" to "2.1", "Automatic-Module-Name" to "com.acme.client.api"),
+            mapOf("x/y/Z" to emptyClass("x/y/Z"))
+        )
+        assertEquals(JarCoordinates("com.acme.client", "client-api", "2.1") to VendorJarScanner.IDENTITY_MANIFEST_GUESSED, identity(byModule))
+
+        val byPackage = jar(
+            "lib/engine-3.0.jar",
+            mapOf("Implementation-Title" to "engine", "Implementation-Version" to "3.0"),
+            mapOf("com/acme/engine/A" to emptyClass("com/acme/engine/A"), "com/acme/engine/impl/B" to emptyClass("com/acme/engine/impl/B"))
+        )
+        assertEquals(JarCoordinates("com.acme.engine", "engine", "3.0") to VendorJarScanner.IDENTITY_MANIFEST_GUESSED, identity(byPackage))
+
+        val noPackage = jar("lib/flat-1.0.jar", mapOf("Implementation-Title" to "flat", "Implementation-Version" to "1.0"), mapOf("Flat" to emptyClass("Flat")))
+        assertEquals(JarCoordinates("lv.brain.vendor", "flat", "1.0") to VendorJarScanner.IDENTITY_MANIFEST, identity(noPackage))
+
+        val vendorId = jar(
+            "lib/named-1.0.jar",
+            mapOf("Implementation-Title" to "named", "Implementation-Version" to "1.0", "Implementation-Vendor-Id" to "org.named"),
+            mapOf("com/acme/N" to emptyClass("com/acme/N"))
+        )
+        assertEquals(JarCoordinates("org.named", "named", "1.0") to VendorJarScanner.IDENTITY_MANIFEST, identity(vendorId))
+    }
+
+    @Test
+    fun `a manifest without a version still gives its group, with name and version from the file name`() {
+        fun identity(file: File) = VendorJarScanner.identify(file, VendorJarScanner.readFacts(file), "core", "lv.brain.vendor", "1.0", emptyList())
+
+        val grouped = jar("lib/widgets-4.2.jar", mapOf("Implementation-Title" to "Acme Widgets nightly", "Implementation-Vendor-Id" to "com.acme"))
+        assertEquals(JarCoordinates("com.acme", "widgets", "4.2") to VendorJarScanner.IDENTITY_MANIFEST, identity(grouped))
+
+        val titleOnly = jar("lib/gadgets-1.5.jar", mapOf("Implementation-Title" to "Acme Gadgets nightly"))
+        assertEquals(VendorJarScanner.IDENTITY_FILE_NAME, identity(titleOnly).second)
+        assertEquals("gadgets", identity(titleOnly).first.name)
+    }
+
+    @Test
+    fun `a package rule takes the jars with classes in its packages, with name and version from the file name`() {
+        val rule = lv.brain.gradle.core.GroupRule.parse("vendor.rule.1", "package:com.acme.engine, com.acme.util.* -> com.acme vendor-private")
+        assertEquals(listOf("com.acme.engine", "com.acme.util"), rule.packages)
+        assertEquals("package:com.acme.engine,com.acme.util", rule.pattern)
+        assertEquals("vendor-private", rule.origin)
+
+        val engine = jar("lib/engine-core-3.2.jar", emptyMap(), mapOf("com/acme/engine/impl/Engine" to emptyClass("com/acme/engine/impl/Engine")))
+        val util = jar("lib/tools.jar", mapOf("Implementation-Version" to "1.4"), mapOf("com/acme/util/U" to emptyClass("com/acme/util/U")))
+        val other = jar("lib/enginex-1.0.jar", emptyMap(), mapOf("com/acme/enginex/E" to emptyClass("com/acme/enginex/E")))
+
+        assertEquals(JarCoordinates("com.acme", "engine-core", "3.2"), identify(engine, groupRules = listOf(rule)))
+        assertEquals(JarCoordinates("com.acme", "tools", "1.4"), identify(util, groupRules = listOf(rule)))
+        assertEquals("lv.brain.vendor.search", identify(other, groupRules = listOf(rule)).group)
+
+        val byName = lv.brain.gradle.core.GroupRule.parse("vendor.rule.2", "^(engine-[a-z]+)-(\\d.*)\\.jar$ -> com.byname")
+        assertEquals("com.byname", identify(engine, groupRules = listOf(byName, rule)).group)
+        assertEquals("com.acme", identify(engine, groupRules = listOf(rule, byName)).group)
+
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> { lv.brain.gradle.core.GroupRule.parse("vendor.rule.3", "package: -> g") }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> { lv.brain.gradle.core.GroupRule.parse("vendor.rule.4", "package:com/acme -> g") }
+    }
+}

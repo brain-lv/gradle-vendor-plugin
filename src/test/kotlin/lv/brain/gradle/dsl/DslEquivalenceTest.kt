@@ -32,7 +32,7 @@ class DslEquivalenceTest {
     private val settings = DistributorSettings(
         slimJars = true,
         compilePackages = listOf("com.demo"),
-        defaultCategory = "misc",
+        catchAllCategory = "misc",
         categories = mapOf("client" to listOf("client/lib/**"), "server" to listOf("server/lib"))
     )
 

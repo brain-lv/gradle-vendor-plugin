@@ -7,6 +7,7 @@
 
 package lv.brain.gradle
 
+import lv.brain.gradle.support.TestDefaults
 import com.github.tomakehurst.wiremock.WireMockServer
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.get
@@ -103,7 +104,8 @@ class VendorPluginEndToEndTest {
         File(distRepoDir, "vendor.properties").writeText(
             """
             vendor.version=2026.1.0
-            vendor.defaultGroup=lv.brain.vendor
+            vendor.group=lv.brain.vendor
+            vendor.jarGroup=lv.brain.vendor
             vendor.slimJars=true
             vendor.rule.1=^custom-vendor-(.+)-(\d+.*)\.jar$ -> lv.brain.vendor.custom
             vendor.category.client=client/lib/**
@@ -129,7 +131,7 @@ class VendorPluginEndToEndTest {
 
         // 3. Execute packageVendorDistribution via Gradle TestKit
         val result = GradleRunner.create()
-            .withProjectDir(distRepoDir)
+            .withProjectDir(TestDefaults.ensure(distRepoDir))
             .withTestKitDir(sharedTestKitDir)
             .withPluginClasspath()
             .withArguments("packageVendorDistribution", "--stacktrace")
@@ -271,7 +273,6 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.1.0
-                vendor.defaultGroup=lv.brain.vendor
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
@@ -411,7 +412,7 @@ class VendorPluginEndToEndTest {
 
             val startMillis = System.currentTimeMillis()
             val result = GradleRunner.create()
-                .withProjectDir(consumerDir)
+                .withProjectDir(TestDefaults.ensure(consumerDir))
                 .withTestKitDir(sharedTestKitDir)
                 .withPluginClasspath()
                 .withArguments(
@@ -499,13 +500,12 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.2.0
-                vendor.defaultGroup=lv.brain.vendor
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
 
             val switchToV2 = GradleRunner.create()
-                .withProjectDir(consumerDir)
+                .withProjectDir(TestDefaults.ensure(consumerDir))
                 .withTestKitDir(sharedTestKitDir)
                 .withPluginClasspath()
                 .withArguments(":app-server:compileJava", "--stacktrace", *MavenCentralJars.GRADLE_RETRY_ARGUMENTS)
@@ -516,13 +516,12 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.1.0
-                vendor.defaultGroup=lv.brain.vendor
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
 
             val switchBackToV1 = GradleRunner.create()
-                .withProjectDir(consumerDir)
+                .withProjectDir(TestDefaults.ensure(consumerDir))
                 .withTestKitDir(sharedTestKitDir)
                 .withPluginClasspath()
                 .withArguments(":app-server:test", "--stacktrace", *MavenCentralJars.GRADLE_RETRY_ARGUMENTS)

@@ -12,7 +12,6 @@ In the root of your application repository, create `vendor.properties` (commit t
 
 ```
 vendor.version=2026.1.0
-vendor.defaultGroup=lv.brain.vendor
 vendor.url=https://artifacts.example.com/vendor-sdk/vendor-sdk-{version}.zip
 
 ```
@@ -88,7 +87,7 @@ vendor.localZip=../vendor-sdk-repo/build/distributions/vendor-sdk-2026.1.0.zip
 # vendor.localDir=../vendor-sdk-repo/vendor
 ```
 
-Only consumer keys belong in the consumer's files. Distributor settings (`vendor.dir`, `vendor.category.<name>`, `vendor.rule.<n>`, `vendor.compilePackages`, `vendor.identify`, `vendor.dependencies.*`, `vendor.exclude`, `vendor.zip*`, `vendor.http.*`, ...; the [reference](reference.md) lists them all) are rejected there, and the consumer keys are rejected in a distributor. A key neither plugin knows is a warning that names the closest known key, so a typo such as `vendor.localzip` does not go unnoticed. `vendor.version`, `vendor.defaultGroup`, `vendor.gitExclude`, `vendor.strict` and `vendor.checks.off` belong to both.
+Only consumer keys belong in the consumer's files. Distributor settings (`vendor.dir`, `vendor.category.<name>`, `vendor.rule.<n>`, `vendor.compilePackages`, `vendor.identify`, `vendor.dependencies.*`, `vendor.exclude`, `vendor.zip*`, `vendor.http.*`, ...; the [reference](reference.md) lists them all) are rejected there, and the consumer keys are rejected in a distributor. A key neither plugin knows is a warning that names the closest known key, so a typo such as `vendor.localzip` does not go unnoticed. `vendor.version`, `vendor.gitExclude`, `vendor.strict` and `vendor.checks.off` belong to both.
 
 Smoke check after pointing the consumer at a local SDK: run `./gradlew compileJava`, and add this to the consumer's `build.gradle` to see which files are resolved (slim jars for compilation, original jars at runtime):
 
@@ -172,6 +171,8 @@ What that means for your builds:
 * **`vendorDistributor { classifier { ... } }`** is a lambda and cannot be stored in the configuration cache. The build still runs, but its cache entry is discarded. Use category includes (`category("x") { include(...) }` or `vendor.category.<name>`) to keep the cache.
 * The configuration cache entry is reused from the second build on, also right after a new version was downloaded.
 * The authentication token is only used to download the archive; it is not stored in the configuration cache.
+* Gradle downloads the archive, so behind a company proxy Gradle's own settings apply (`systemProp.https.proxyHost`,
+  `systemProp.https.proxyPort` and so on in `gradle.properties`); see [Behind a company proxy](distributor.md#behind-a-company-proxy).
 
 ## Several vendor distributions in one build
 
@@ -185,7 +186,6 @@ vendor.acme.version=2026.1.0
 vendor.acme.url=https://repo.example.com/acme/vendor-sdk-{version}.zip
 
 vendor.beta.version=5.4.0
-vendor.beta.defaultGroup=com.beta
 vendor.beta.url=https://repo.example.com/beta/vendor-sdk-{version}.zip
 vendor.beta.signing.publicKey=MCowBQYDK2VwAyEA...
 ```
@@ -197,18 +197,18 @@ dependencies {
 }
 ```
 
-* Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `signing.publicKey`, `defaultGroup`, `allowInsecureProtocol`. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
+* Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `signing.publicKey`, `allowInsecureProtocol`. The group of the bundles is read from each distribution (the `vendor.group` of its distributor), so it is not configured here. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
 * The unnamed distribution (`vendor.version`, `vendor.url`, ...) can stay next to the named ones and is used by `vendor.bundle(...)` directly. Without it, `vendor.bundle(...)` fails and asks for `vendor.from(...)`.
 * Each distribution is unpacked into its own folder (`<cache>/<name>/<version>`), so two vendors with the same version number never mix, and each module is looked up only in the distribution that has it.
 * `vendor.cacheMode`, `vendor.clashCheck`, `vendor.clashIgnore`, `vendor.strict`, `vendor.checks.off` and `vendor.gitExclude` apply to all of them.
-* When two distributions publish the same module (`group:name:version`) with different content, for example two bundles named `lv.brain.vendor.bundle:core` because both vendors kept the default group, the build fails and lists them. Build one of them with its own `vendor.defaultGroup` and set `vendor.<name>.defaultGroup` to the same value.
+* When two distributions publish the same module (`group:name:version`) with different content, for example two bundles named `com.acme.bundle:core` because both distributors use the same `vendor.group`, the build fails and lists them. Build one of them with its own `vendor.group` and `vendor.jarGroup`.
 
 ## Which vendor jars your code needs to compile
 
 `./gradlew analyzeVendorDependencies` (`analyzeTestVendorDependencies` for the test source set, and so on) compiles the source set and works out from its classes which vendor jars the compile classpath really needs:
 
 1. the jars of the vendor classes your code uses (in signatures and in method bodies), and
-2. the jars of every class the API of those classes exposes: supertypes and the types in the signatures of their public and protected members, followed class by class through all vendor jars of the runtime classpath. `--visibility=public|protected|package|private` changes which members count (default `protected`).
+2. the jars of every class the API of those classes exposes: supertypes and the types in the signatures of their public, protected and package-private members, followed class by class through all vendor jars of the runtime classpath. `--visibility=public|protected|package|private` changes which members count (default `package`).
 
 ```
 Vendor dependencies of project ':app' (source set 'main'): the code needs 23 of 412 vendor jar(s) to compile (9 used directly, 14 through their API); 371 vendor jar(s) on the compile classpath are not needed, 0 needed jar(s) are runtime only. Report: .../build/reports/vendor-dependencies/main.txt
@@ -240,7 +240,7 @@ It counts as a clash when
 A third-party library that asks for a *lower* version than the vendor's is not a clash (the vendor version wins, as usual). Ways out: use the vendor's version in your build, take the library from the vendor bundle, or accept the difference with `vendor.clashIgnore`.
 
 * The check is fast, is skipped while nothing changed, and never runs during a Gradle sync.
-* It only knows the coordinates the distribution gives a jar. A vendor jar whose identity was guessed from its file name (group `<vendor.defaultGroup>.<category>`) is not recognised as `org.lite:commons-lite`, so versions cannot be compared. When your runtime classpath has a library with the same artifact name, the check prints a warning instead, because both jars may end up on the classpath:
+* It only knows the coordinates the distribution gives a jar. A vendor jar whose identity was guessed from its file name (group `<vendor.jarGroup>.<category>`) is not recognised as `org.lite:commons-lite`, so versions cannot be compared. When your runtime classpath has a library with the same artifact name, the check prints a warning instead, because both jars may end up on the classpath:
 
   ```
   Vendor jars named only by their file may be the same library as a dependency of project ':app' (source set 'main'):

@@ -47,7 +47,7 @@ class DistributionZipTest {
 
     @Test
     fun `the distribution holds every file of the vendor folder except excluded and hidden ones`() {
-        createSdk("vendor.zip.exclude=docs/internal/**")
+        createSdk("vendor.exclude=docs/internal/**")
 
         val first = GradleEnv.build(sdk, "packageVendorDistribution")
         val files = zip("vendor-sdk-2026.1.0.zip").keys
@@ -71,7 +71,7 @@ class DistributionZipTest {
         createSdk(
             settingsBlock = """
                 vendorDistributor {
-                    slimZip.set(true)
+                    zip.set("both")
                     distributionZip { include("client", "docs"); exclude("docs/internal") }
                     slimDistributionZip { include("docs/readme.txt") }
                 }
@@ -94,7 +94,7 @@ class DistributionZipTest {
 
     @Test
     fun `a consumer unpacks the full and the slim zip of one version into separate folders`() {
-        createSdk("vendor.slimZip=true")
+        createSdk("vendor.zip=both")
         GradleEnv.build(sdk, "packageVendorDistribution")
 
         val app = File(tmp, "app").apply { mkdirs() }

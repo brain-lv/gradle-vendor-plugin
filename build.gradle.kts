@@ -41,7 +41,7 @@ spotless {
     }
 }
 group = "lv.brain"
-version = "3.1.0"
+version = "4.0.0"
 
 repositories {
     mavenCentral()
@@ -200,7 +200,7 @@ tasks.test {
 }
 
 // Integration tests on the latest Gradle 8 and 9; options are described in docs/development.md.
-val integrationGradleVersions = mapOf("8" to "8.14.6", "9" to "9.9.1")
+val integrationGradleVersions = mapOf("8" to "8.14.6", "9" to "9.9.2")
 
 val integrationTestTasks = integrationGradleVersions.map { (major, defaultVersion) ->
     tasks.register<Test>("integrationTestGradle$major") {

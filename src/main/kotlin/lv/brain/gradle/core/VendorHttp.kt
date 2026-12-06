@@ -9,18 +9,13 @@ package lv.brain.gradle.core
 
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.provider.Property
-import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
-import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import java.io.File
 import java.net.Authenticator
-import java.net.InetSocketAddress
 import java.net.PasswordAuthentication
-import java.net.ProxySelector
-import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -34,27 +29,13 @@ import javax.net.ssl.X509TrustManager
 
 /**
  * How the distributor tasks reach the network themselves (`identifyVendorJars`, `verifyVendorAgainstMaven`,
- * `publishVendorMavenRepository`): an HTTP proxy and extra root certificates, for example of a company proxy that
- * inspects TLS.
+ * `publishVendorMavenRepository`): extra root certificates, for example of a company proxy that inspects TLS.
  *
- * Without [proxy] the JVM's proxy settings are used, so `systemProp.https.proxyHost` and `systemProp.https.proxyPort`
- * in `gradle.properties` work as for the rest of Gradle.
+ * The proxy is Gradle's own: the JVM proxy settings, which `systemProp.https.proxyHost`, `systemProp.https.proxyPort`,
+ * `systemProp.https.proxyUser`, `systemProp.https.proxyPassword` and `systemProp.http.nonProxyHosts` in
+ * `gradle.properties` set for the whole build (the `http.` ones for `http://` URLs).
  */
 abstract class VendorHttpSettings {
-    /** `host:port` or `http://host:port` of the HTTP proxy, from `vendor.http.proxy`; not set: the JVM's proxy settings. */
-    @get:Input
-    @get:Optional
-    abstract val proxy: Property<String>
-
-    /** The proxy user, from `vendor.http.proxyUser`, else `systemProp.https.proxyUser`. */
-    @get:Input
-    @get:Optional
-    abstract val proxyUser: Property<String>
-
-    /** The proxy password, from `-Pvendor.http.proxyPassword`, `VENDOR_HTTP_PROXY_PASSWORD` or `systemProp.https.proxyPassword`. */
-    @get:Internal
-    abstract val proxyPassword: Property<String>
-
     /**
      * Root certificates trusted in addition to the JDK's (`vendor.http.trustCerts`): PEM or DER certificate files (a PEM
      * file may hold several), or `.jks`, `.p12` and `.pfx` trust stores.
@@ -69,7 +50,7 @@ abstract class VendorHttpSettings {
 
     /** A client that uses these settings. */
     fun client(connectTimeout: Duration): HttpClient =
-        VendorHttp.client(connectTimeout, proxy.orNull, proxyUser.orNull, proxyPassword.orNull, trustCertificates.files.toList(), trustStorePassword.orNull)
+        VendorHttp.client(connectTimeout, trustCertificates.files.toList(), trustStorePassword.orNull)
 }
 
 internal object VendorHttp {
@@ -97,41 +78,31 @@ internal object VendorHttp {
         return minOf(asked ?: Duration.ofSeconds(1L shl (attempt - 1)), MAX_PAUSE)
     }
 
-    fun client(
-        connectTimeout: Duration,
-        proxy: String?,
-        proxyUser: String?,
-        proxyPassword: String?,
-        trustCertificates: List<File>,
-        trustStorePassword: String?
-    ): HttpClient {
+    /**
+     * A client that goes through the JVM's proxy settings (the default proxy selector reads `https.proxyHost`,
+     * `https.proxyPort`, `http.proxyHost`, `http.proxyPort` and `http.nonProxyHosts`), answers a proxy that asks for a
+     * password with `https.proxyUser` / `https.proxyPassword` (`http.` for `http://` URLs), and trusts
+     * [trustCertificates] in addition to the JDK's roots.
+     */
+    fun client(connectTimeout: Duration, trustCertificates: List<File>, trustStorePassword: String?): HttpClient {
         val builder = HttpClient.newBuilder().connectTimeout(connectTimeout).followRedirects(HttpClient.Redirect.NORMAL)
-        proxy?.takeIf { it.isNotBlank() }?.let { builder.proxy(ProxySelector.of(proxyAddress(it))) }
-        val user = proxyUser?.takeIf { it.isNotEmpty() } ?: System.getProperty("https.proxyUser")?.takeIf { it.isNotEmpty() }
-        val password = proxyPassword ?: System.getProperty("https.proxyPassword")
-        if (user != null && password != null) {
-            builder.authenticator(object : Authenticator() {
-                override fun getPasswordAuthentication(): PasswordAuthentication? =
-                    if (requestorType == RequestorType.PROXY) PasswordAuthentication(user, password.toCharArray()) else null
-            })
-        }
+        builder.authenticator(ProxyCredentials)
         if (trustCertificates.isNotEmpty()) builder.sslContext(sslContext(trustCertificates, trustStorePassword))
         return builder.build()
     }
 
-    /** `host:port`, `http://host:port` or `https://host:port`; the port defaults to 8080 (80 and 443 for a URL scheme). */
-    fun proxyAddress(raw: String): InetSocketAddress {
-        val value = raw.trim()
-        val invalid = "Invalid vendor.http.proxy '$raw'. Use host:port, e.g. proxy.acme.com:3128."
-        val uri = runCatching { URI(if ("://" in value) value else "http://$value") }.getOrElse { throw IllegalArgumentException(invalid, it) }
-        val host = uri.host ?: throw IllegalArgumentException(invalid)
-        val port = when {
-            uri.port > 0 -> uri.port
-            "://" !in value -> 8080
-            uri.scheme.equals("https", ignoreCase = true) -> 443
-            else -> 80
+    /** The proxy user and password of the JVM proxy settings, read when the proxy asks for them. */
+    private object ProxyCredentials : Authenticator() {
+        override fun getPasswordAuthentication(): PasswordAuthentication? {
+            if (requestorType != RequestorType.PROXY) return null
+            val scheme = requestingURL?.protocol?.lowercase() ?: "https"
+            val other = if (scheme == "http") "https" else "http"
+            fun prop(name: String) = System.getProperty("$scheme.$name")?.takeIf { it.isNotEmpty() }
+                ?: System.getProperty("$other.$name")?.takeIf { it.isNotEmpty() }
+            val user = prop("proxyUser") ?: return null
+            val password = prop("proxyPassword") ?: return null
+            return PasswordAuthentication(user, password.toCharArray())
         }
-        return InetSocketAddress.createUnresolved(host, port)
     }
 
     /** The JDK's trusted roots plus the certificates of [files]. */

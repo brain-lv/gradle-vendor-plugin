@@ -28,6 +28,7 @@ import org.gradle.api.provider.Property
 import lv.brain.gradle.core.VendorHttp
 import lv.brain.gradle.core.VendorHttpSettings
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.Nested
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Internal
@@ -50,7 +51,7 @@ import org.w3c.dom.Element
  */
 @DisableCachingByDefault(because = "Asks a remote repository")
 abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
-    /** Proxy and extra root certificates for the requests, see [VendorHttpSettings]. */
+    /** Extra root certificates for the requests, see [VendorHttpSettings]; the proxy is the JVM's. */
     @get:Nested
     abstract val http: VendorHttpSettings
 
@@ -70,6 +71,11 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
     /** The base group of the distribution; jars still in it have no real coordinates and are not looked up. */
     @get:Input
     abstract val defaultGroup: Property<String>
+
+    /** `vendor.jarGroup`: jars in it got their group from the build, not from Maven, and are not looked up either. */
+    @get:Input
+    @get:Optional
+    abstract val jarGroup: Property<String>
 
     /** Licence patterns a jar may have, see `vendor.licenses.allow`. */
     @get:Input
@@ -105,8 +111,8 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
         val modules = VendorIvyDependencyMapper.loadGraph(dependencyGraphFile.get().asFile)
         val root = vendorDir.get().asFile
         val repository = VendorMavenLookup(repositoryUrl.get(), cacheDir.orNull?.asFile) { http.client(Duration.ofSeconds(20)) }
-        val base = defaultGroup.get()
-        val (candidates, skipped) = modules.partition { isPublic(it, base) }
+        val bases = listOfNotNull(defaultGroup.get(), jarGroup.orNull).distinct()
+        val (candidates, skipped) = modules.partition { isPublic(it, bases) }
 
         val executor = Executors.newFixedThreadPool(8)
         val results = try {
@@ -156,8 +162,8 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
         }
     }
 
-    private fun isPublic(module: ResolvedModule, base: String): Boolean {
-        if (module.groupId == base || module.groupId.startsWith("$base.")) return false
+    private fun isPublic(module: ResolvedModule, bases: List<String>): Boolean {
+        if (bases.any { base -> module.groupId == base || module.groupId.startsWith("$base.") }) return false
         return when (module.origin) {
             in GroupRule.PUBLISHED_ORIGINS -> true
             ORIGIN_UNKNOWN -> module.identity in VendorJarScanner.PUBLISHED_IDENTITIES

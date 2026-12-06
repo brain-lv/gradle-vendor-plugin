@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.core.CategoryRule
 import groovy.json.JsonSlurper
 import lv.brain.gradle.core.GroupRule
 import org.gradle.api.DefaultTask
@@ -29,6 +30,8 @@ import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.logging.Logger
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.options.Option
 import org.gradle.work.DisableCachingByDefault
@@ -297,11 +300,23 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
     @get:Input
     abstract val scanExcludes: ListProperty<String>
 
+    /**
+     * When not empty, only the jars one of these categories takes are read and fingerprinted; jars outside every
+     * category are ignored. Empty: every jar (a default category, or a custom classifier).
+     */
+    @get:Input
+    abstract val scannedCategories: ListProperty<CategoryRule>
+
     /** The jars below [vendorDir]. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val vendorJars: FileTree
-        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes)
+        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes, scannedCategories)
+
+    /** The detail log (`identify.log`); none when not set. */
+    @get:OutputDirectory
+    @get:Optional
+    abstract val logDir: DirectoryProperty
 
     /** The `vendor.rule.<n>` entries: jars a rule marks `vendor-private` are not looked up. */
     @get:Input
@@ -320,7 +335,7 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
     @get:Internal
     abstract val password: Property<String>
 
-    /** Proxy and extra root certificates for the requests, see [VendorHttpSettings]. */
+    /** Extra root certificates for the requests, see [VendorHttpSettings]; the proxy is the JVM's. */
     @get:Nested
     abstract val http: VendorHttpSettings
 
@@ -345,9 +360,18 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
         outputs.upToDateWhen { !(it as IdentifyVendorJarsTask).refresh }
     }
 
-    /** Looks up the jars and writes [identitiesFile]. */
+    /** Looks up the jars and writes [identitiesFile]; every jar and answer is also written to `identify.log` of [logDir]. */
     @TaskAction
     fun identify() {
+        val logs = VendorLogs(logDir.orNull?.asFile, logger, "identifyVendorJars")
+        try {
+            identify(logs.logger(VendorLogs.IDENTIFY))
+        } finally {
+            logs.announce()
+        }
+    }
+
+    private fun identify(log: Logger) {
         val root = vendorDir.get().asFile
         val out = identitiesFile.get().asFile
         val previous = if (refresh) emptyMap() else JarIdentities.entries(out)
@@ -369,14 +393,24 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
             val relative = jar.relativeTo(root).invariantSeparatorsPath
             if (relative.startsWith("${VendorJarScanner.IVY_DIR_NAME}/")) continue
             val facts = VendorJarScanner.readFacts(jar)
-            if (facts.pomProperties != null || facts.pomXmls.size == 1) { skipped++; continue }
-            if (VendorJarScanner.matchingRule(jar, rules) != null) { skipped++; continue }
+            if (facts.pomProperties != null || facts.pomXmls.size == 1) {
+                skipped++
+                log.info("Vendor identify: {} not looked up, it carries its own Maven metadata", relative)
+                continue
+            }
+            val rule = VendorJarScanner.matchingRule(jar, rules, facts.definedClasses)?.first
+            if (rule != null) {
+                skipped++
+                log.info("Vendor identify: {} not looked up, vendor.rule {} -> {} names it", relative, rule.pattern, rule.group)
+                continue
+            }
             val sha1 = JarIdentities.sha1(jar)
             names[sha1] = relative
             if (sha1 in entries) continue
             val cached = previous[sha1] ?: machineCache.get(sha1)?.takeUnless { refresh }?.also { fromCache++ }
             if (cached != null) {
                 entries[sha1] = cached
+                log.info("Vendor identify: {} -> {} (known from an earlier search)", relative, cached)
                 continue
             }
             asked++
@@ -386,7 +420,7 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
                 throw e
             } catch (e: Exception) {
                 errors++
-                logger.warn("Vendor identify: {} could not be looked up in {}: {}", relative, search.description, e.message ?: e.javaClass.simpleName)
+                log.warn("Vendor identify: {} could not be looked up in {}: {}", relative, search.description, e.message ?: e.javaClass.simpleName)
                 continue
             }
             when (found?.source) {
@@ -395,25 +429,25 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
             }
             entries[sha1] = JarIdentities.format(found)
             machineCache.put(sha1, JarIdentities.format(found))
-            logger.info("Vendor identify: {} -> {}", relative, JarIdentities.format(found))
+            log.info("Vendor identify: {} -> {}", relative, JarIdentities.format(found))
         }
         machineCache.save()
         JarIdentities.write(out, search.description, entries, names)
         val known = entries.values.count { it != "-" }
-        logger.lifecycle(
+        log.lifecycle(
             "Vendor identify ({}): {} jar(s) without Maven metadata, {} asked now ({} by SHA-1, {} by file name, {} error(s)), " +
                 "{} from the cache of this machine; {} identified in total, {} not known there, {} skipped (own Maven " +
                 "metadata or matched by a vendor.rule). Report: {}",
             search.description, entries.size, asked, bySha1, byName, errors, fromCache, known, entries.size - known, skipped, out
         )
-        suggestRules(entries, names, rules.size, url)
+        suggestRules(entries, names, rules.size, url, log)
     }
 
     /**
      * Warns about the jars found by SHA-1 and prints the `vendor.rule.<n>` lines that give them the same coordinates
      * without a search.
      */
-    private fun suggestRules(entries: Map<String, String>, names: Map<String, String>, ruleCount: Int, url: String) {
+    private fun suggestRules(entries: Map<String, String>, names: Map<String, String>, ruleCount: Int, url: String, log: Logger) {
         val found = entries.mapNotNull { (sha1, value) ->
             val identity = JarIdentities.parse(value)?.takeIf { it.source == JarIdentities.SHA1 } ?: return@mapNotNull null
             names[sha1]?.let { it to identity.coordinates }
@@ -421,7 +455,7 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
         val lines = suggestedRules(found.map { (path, coordinates) -> path.substringAfterLast('/') to coordinates }, ruleCount + 1,
             origin = if (IdentifyRepository.isArtifactory(url)) null else GroupRule.OPEN_SOURCE)
         if (lines.isEmpty()) return
-        logger.warn(
+        log.warn(
             "Vendor identify: {} jar(s) were recognised by a search for their SHA-1 ({}). To recognise them without a search, " +
                 "add these lines to vendor.properties (or property(\"vendor.rule.<n>\", \"...\") in vendorDistributor { }); " +
                 "jars a rule matches are not looked up{}:\n{}",

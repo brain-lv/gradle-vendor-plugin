@@ -21,7 +21,7 @@ import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 
-/** The proxy and the extra root certificates of the distributor's own requests. */
+/** Retries, the JVM proxy settings and the extra root certificates of the distributor's own requests. */
 class VendorHttpTest {
 
     @TempDir
@@ -62,32 +62,42 @@ class VendorHttpTest {
     }
 
     @Test
-    fun `proxy addresses are read with or without a scheme`() {
-        assertEquals(InetSocketAddress.createUnresolved("proxy.acme.com", 3128), VendorHttp.proxyAddress("proxy.acme.com:3128"))
-        assertEquals(InetSocketAddress.createUnresolved("proxy.acme.com", 8080), VendorHttp.proxyAddress("proxy.acme.com"))
-        assertEquals(InetSocketAddress.createUnresolved("proxy.acme.com", 80), VendorHttp.proxyAddress("http://proxy.acme.com"))
-        assertEquals(InetSocketAddress.createUnresolved("proxy.acme.com", 8443), VendorHttp.proxyAddress("https://proxy.acme.com:8443/"))
-        assertThrows(IllegalArgumentException::class.java) { VendorHttp.proxyAddress("http://") }
-    }
-
-    @Test
-    fun `the maven central search goes through the configured proxy`() {
+    fun `the maven central search goes through the JVM proxy settings and answers the proxy's password request`() {
         val seen = ArrayList<String>()
+        val credentials = ArrayList<String?>()
         val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         proxy.createContext("/") { exchange ->
+            val auth = exchange.requestHeaders.getFirst("Proxy-Authorization")
+            credentials += auth
+            if (auth == null) {
+                exchange.responseHeaders.add("Proxy-Authenticate", "Basic realm=\"corp\"")
+                exchange.sendResponseHeaders(407, -1)
+                exchange.close()
+                return@createContext
+            }
             seen += exchange.requestURI.toString()
             val body = """{"response":{"docs":[{"g":"org.example","a":"example-time","v":"6.0"}]}}""".toByteArray()
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
         proxy.start()
+        // what systemProp.http.proxyHost and friends in gradle.properties set for a build
+        val settings = mapOf(
+            "http.proxyHost" to "127.0.0.1", "http.proxyPort" to proxy.address.port.toString(),
+            "http.proxyUser" to "builder", "http.proxyPassword" to "secret"
+        )
+        val before = settings.keys.associateWith { System.getProperty(it) }
+        settings.forEach { (key, value) -> System.setProperty(key, value) }
         try {
-            val client = { VendorHttp.client(Duration.ofSeconds(5), "127.0.0.1:${proxy.address.port}", null, null, emptyList(), null) }
+            val client = { VendorHttp.client(Duration.ofSeconds(5), emptyList(), null) }
             // the host does not exist: only the proxy can answer
             val search = MavenCentralSearch(SearchHttp(null, null, client), "http://search.invalid")
             assertEquals(listOf(JarCoordinates("org.example", "example-time", "6.0")), search.bySha1("0123abcd"))
             assertTrue(seen.single().startsWith("http://search.invalid/solrsearch/select?q="), seen.toString())
+            val basic = "Basic " + java.util.Base64.getEncoder().encodeToString("builder:secret".toByteArray())
+            assertEquals(listOf(null, basic), credentials)
         } finally {
+            before.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
             proxy.stop(0)
         }
     }
@@ -110,7 +120,7 @@ class VendorHttpTest {
         assertEquals("CN=Corp Proxy CA", VendorHttp.certificates(pem, null).single().subjectX500Principal.name)
         assertEquals("CN=Corp Proxy CA", VendorHttp.certificates(store, "changeit").single().subjectX500Principal.name)
         VendorHttp.sslContext(listOf(pem), null)
-        VendorHttp.client(Duration.ofSeconds(5), null, null, null, listOf(pem), null)
+        VendorHttp.client(Duration.ofSeconds(5), listOf(pem), null)
         assertThrows(IllegalArgumentException::class.java) { VendorHttp.sslContext(listOf(File(tmp, "missing.pem")), null) }
     }
 }

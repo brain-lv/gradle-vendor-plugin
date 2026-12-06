@@ -21,11 +21,9 @@ enum class Dsl(val label: String, val settingsFile: String, val buildFile: Strin
 data class DistributorSettings(
     val slimJars: Boolean? = null,
     val compilePackages: List<String> = emptyList(),
-    /** classes and packages the dependency check does not see */
-    val dependencyExcludeClasses: List<String> = emptyList(),
-    /** jars (path prefix or Ant pattern) the dependency check does not see */
-    val dependencyExcludeJars: List<String> = emptyList(),
-    val defaultCategory: String? = null,
+    /** `dependencies { ignore(...) }`: classes, packages and jars (path prefix or Ant pattern) the dependency check does not see */
+    val dependenciesIgnore: List<String> = emptyList(),
+    val catchAllCategory: String? = null,
     /** category name to Ant style includes */
     val categories: Map<String, List<String>> = emptyMap(),
     /** a classifier that sends `server/...` to "server", `client/...` to "client" and leaves every other jar alone */
@@ -57,10 +55,11 @@ object Scripts {
             body += if (groovy) "$name = [$items]" else "$name = listOf($items)"
         }
         listProperty("compilePackages", cfg.compilePackages)
-        listProperty("dependencyExcludeClasses", cfg.dependencyExcludeClasses)
-        listProperty("dependencyExcludeJars", cfg.dependencyExcludeJars)
-        cfg.defaultCategory?.let { body += "defaultCategory = ${dsl.str(it)}" }
-        for ((name, globs) in cfg.categories) {
+        if (cfg.dependenciesIgnore.isNotEmpty()) {
+            body += "dependencies { ignore(${cfg.dependenciesIgnore.joinToString(", ") { dsl.str(it) }}) }"
+        }
+        val categories = cfg.categories + listOfNotNull(cfg.catchAllCategory?.let { it to listOf("**") })
+        for ((name, globs) in categories) {
             val patterns = globs.joinToString(", ") { dsl.str(it) }
             body += "category(${dsl.str(name)}) {"
             body += if (groovy) "    include $patterns" else "    include($patterns)"

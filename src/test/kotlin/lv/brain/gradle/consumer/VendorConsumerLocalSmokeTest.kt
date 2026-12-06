@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.consumer
 
+import lv.brain.gradle.support.TestDefaults
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -168,7 +169,7 @@ class VendorConsumerLocalSmokeTest {
 
     private fun gradle(dir: File, vararg args: String): String =
         GradleRunner.create()
-            .withProjectDir(dir)
+            .withProjectDir(TestDefaults.ensure(dir))
             .withPluginClasspath()
             .withArguments(*args, "--stacktrace")
             .build()

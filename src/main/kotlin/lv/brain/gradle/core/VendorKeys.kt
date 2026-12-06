@@ -15,18 +15,15 @@ internal enum class KeySide { DISTRIBUTOR, CONSUMER, BOTH }
  *
  * @property name the key, or for a key with a variable part (`vendor.rule.<n>`) its fixed prefix (`vendor.rule.`).
  * @property placeholder the variable part as the docs write it (`<n>`), or `null` for a fixed key.
- * @property replacedBy for a deprecated key: what to write instead, shown in the warning.
  * @property secret read only from `-P` and the environment, never from a file.
  */
 internal data class VendorKey(
     val name: String,
     val side: KeySide,
     val placeholder: String? = null,
-    val replacedBy: String? = null,
     val secret: Boolean = false
 ) {
     val dynamic: Boolean get() = placeholder != null
-    val deprecated: Boolean get() = replacedBy != null
 
     /** The key as the docs write it: `vendor.rule.<n>`. */
     val docName: String get() = if (placeholder != null) name + placeholder else name
@@ -38,7 +35,7 @@ internal data class VendorKey(
 
 /**
  * Every `vendor.*` key the plugins know: the one list behind the property parsing, the unknown-key warning, the
- * deprecation warnings and the check that a key is used by the plugin it belongs to.
+ * secret key notice and the check that a key is used by the plugin it belongs to.
  */
 internal object VendorKeys {
     private val D = KeySide.DISTRIBUTOR
@@ -62,7 +59,6 @@ internal object VendorKeys {
     val ALL: List<VendorKey> = listOf(
         // both plugins
         VendorKey("vendor.version", B),
-        VendorKey("vendor.defaultGroup", B),
         VendorKey("vendor.gitExclude", B),
         VendorKey(STRICT, B),
         VendorKey(CHECKS_OFF, B),
@@ -87,6 +83,9 @@ internal object VendorKeys {
         VendorKey("vendor.pomCheck", D),
         VendorKey("vendor.missingClasses.scope", D),
         VendorKey("vendor.exclude", D),
+        VendorKey("vendor.ignore", D),
+        VendorKey("vendor.group", D),
+        VendorKey("vendor.jarGroup", D),
         VendorKey("vendor.zip", D),
         VendorKey("vendor.zip.include", D),
         VendorKey("vendor.zip.slimInclude", D),
@@ -100,26 +99,8 @@ internal object VendorKeys {
         VendorKey("vendor.mavenCheck.url", D),
         VendorKey("vendor.licenses.allow", D),
         VendorKey("vendor.licenses.deny", D),
-        VendorKey("vendor.http.proxy", D),
-        VendorKey("vendor.http.proxyUser", D),
-        VendorKey("vendor.http.proxyPassword", D, secret = true),
         VendorKey("vendor.http.trustCerts", D),
         VendorKey("vendor.http.trustStorePassword", D, secret = true),
-        // distributor: deprecated
-        VendorKey("vendor.defaultCategory", D, replacedBy = "a catch-all category, vendor.category.<name>=**"),
-        VendorKey("vendor.dependencyExcludeClasses", D, replacedBy = "vendor.dependencies.ignore"),
-        VendorKey("vendor.dependencyExcludeJars", D, replacedBy = "vendor.dependencies.ignore"),
-        VendorKey("vendor.dependencyAdd", D, replacedBy = "vendor.dependencies.add"),
-        VendorKey("vendor.dependencyRemove", D, replacedBy = "vendor.dependencies.remove"),
-        VendorKey("vendor.scanExcludes", D, replacedBy = "vendor.exclude"),
-        VendorKey("vendor.zip.exclude", D, replacedBy = "vendor.exclude"),
-        VendorKey("vendor.slimZip", D, replacedBy = "vendor.zip=both"),
-        VendorKey("vendor.slimZip.include", D, replacedBy = "vendor.zip.slimInclude"),
-        VendorKey("vendor.slimZip.exclude", D, replacedBy = "vendor.exclude"),
-        VendorKey("vendor.missingClasses", D, replacedBy = CHECKS_INSTEAD),
-        VendorKey("vendor.jpmsCheck", D, replacedBy = CHECKS_INSTEAD),
-        VendorKey("vendor.licenses.unknown", D, replacedBy = CHECKS_INSTEAD),
-        VendorKey("vendor.mavenCheck.failOn", D, replacedBy = CHECKS_INSTEAD),
 
         // consumer
         VendorKey("vendor.url", C),
@@ -132,15 +113,12 @@ internal object VendorKeys {
         VendorKey("vendor.authToken", C),
         VendorKey("vendor.allowInsecureProtocol", C),
         VendorKey("vendor.clashCheck", C),
-        VendorKey("vendor.clashIgnore", C),
-        // consumer: deprecated
-        VendorKey("vendor.cache", C, replacedBy = "vendor.cacheMode"),
-        VendorKey("vendor.duplicateClasses", C, replacedBy = CHECKS_INSTEAD)
+        VendorKey("vendor.clashIgnore", C)
     )
 
     /** The keys a named consumer distribution takes as `vendor.<name>.<key>`. */
     val DISTRIBUTION_KEYS = listOf(
-        "version", "url", "defaultGroup", "sha256", "signing.publicKey", "localZip", "localDir", "authToken", "allowInsecureProtocol"
+        "version", "url", "sha256", "signing.publicKey", "localZip", "localDir", "authToken", "allowInsecureProtocol"
     )
 
     /** The key that [key] is, or `null` when no plugin knows it. Fixed keys win over prefixes. */
@@ -152,7 +130,7 @@ internal object VendorKeys {
      * @param keys the keys found.
      * @param side the plugin that reads them.
      * @param distributionNames the names of `vendor.distributions` (consumer), whose `vendor.<name>.<key>` entries are valid.
-     * @return the warnings: unknown keys (with the closest known key) and deprecated keys (with what replaces them).
+     * @return the warnings: unknown keys, with the closest known key.
      * @throws IllegalArgumentException when a key belongs to the other plugin only.
      */
     fun check(keys: Collection<String>, side: KeySide, distributionNames: Collection<String> = emptyList()): List<String> {
@@ -167,7 +145,6 @@ internal object VendorKeys {
                 !known.usableOn(side) -> wrongSide += key
                 known.secret -> warnings += "$key is a password and is not read from a file: pass it with -P$key or the " +
                     "environment variable ${envName(key)}."
-                known.deprecated -> warnings += deprecation(key, known)
             }
         }
         require(wrongSide.isEmpty()) {
@@ -178,10 +155,7 @@ internal object VendorKeys {
         return warnings
     }
 
-    fun deprecation(key: String, known: VendorKey = find(key)!!): String =
-        "$key is deprecated and will be removed in a later version; use ${known.replacedBy} instead."
-
-    /** The environment variable of a key: `vendor.http.proxyPassword` is `VENDOR_HTTP_PROXY_PASSWORD`. */
+    /** The environment variable of a key: `vendor.http.trustStorePassword` is `VENDOR_HTTP_TRUST_STORE_PASSWORD`. */
     fun envName(key: String): String = key.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").uppercase().replace('.', '_')
 
     private fun isDistributionKey(key: String, names: Collection<String>): Boolean = names.any { name ->
@@ -223,12 +197,8 @@ internal object VendorKeys {
         return previous[b.length]
     }
 
-    /**
-     * The level of one check: what the deprecated key [oldKey] says when it is set, else `off` when [checksOff] names
-     * it, else `fail` under [strict], else [default].
-     */
-    fun checkLevel(name: String, strict: Boolean, checksOff: Collection<String>, old: String?, default: String): String = when {
-        old != null -> old
+    /** The level of one check: `off` when [checksOff] names it, else `fail` under [strict], else [default]. */
+    fun checkLevel(name: String, strict: Boolean, checksOff: Collection<String>, default: String): String = when {
         checksOff.any { it.equals(name, ignoreCase = true) } -> "off"
         strict -> "fail"
         else -> default

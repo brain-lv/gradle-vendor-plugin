@@ -29,6 +29,17 @@ internal object VendorRepositoryLayout {
 
     const val UP_TO_VENDOR_ROOT = "../../../"
 
+    /** The suffix of the group of the category bundles: `<vendor.group>.bundle`. */
+    const val BUNDLE_SUFFIX = ".bundle"
+
+    /**
+     * The group of the category bundles of the distribution in [vendorRoot] (`<vendor.group>.bundle`), read from its
+     * `ivy` folder, or `null` when it has none or more than one.
+     */
+    fun bundleGroup(vendorRoot: File): String? =
+        File(vendorRoot, IVY_DIR).listFiles { f -> f.isDirectory && f.name.endsWith(BUNDLE_SUFFIX) }
+            ?.singleOrNull()?.name
+
     fun moduleDirPath(group: String, module: String, version: String): String = "$IVY_DIR/$group/$module-$version"
 
     fun rootUri(vendorRoot: File): URI = URI(vendorRoot.toURI().toString().trimEnd('/') + "/")

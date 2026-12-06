@@ -54,6 +54,12 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
   ```properties
   vendor.jvmVersion.term-lib=8        # or in settings.gradle.kts: jvmVersions.put("term-lib", "8")
   ```
+
+  To leave the optional classes out of the count altogether, name their package in `vendor.ignore`. They are still packaged, but they count for no Java version, make no dependency and are not checked for missing classes, so the module declares the version of the remaining classes, whatever the rule:
+
+  ```properties
+  vendor.ignore=org.example.term.ffm  # or in settings.gradle.kts: ignore.add("org.example.term.ffm")
+  ```
 * **Bill of materials.** `generateVendorSbom` writes a CycloneDX SBOM (`vendor-sbom.cdx.json`) with every vendor jar, its SHA-256, its licenses (from the `pom.xml` or `Bundle-License`), a `pkg:maven` URL when the jar has real coordinates, and the dependencies. It is packaged into every distribution ZIP.
 * **Checksum.** `packageVendorDistribution` writes `vendor-sdk-<version>.zip.sha256` next to the ZIP. Publish it with the ZIP. To prove who built it as well, sign it: see [Signed distributions](#signed-distributions).
 * **Java module path.** Jars that work on the class path can fail on the module path. `resolveVendorModules` warns when one module name (from `module-info` or `Automatic-Module-Name`) is used by several jars, or when a package is split between named modules; `module-dependencies.json` lists every module name and every split package under `jpms`. `vendor.strict=true` makes it an error, `vendor.checks.off=jpms` turns it off.
@@ -107,8 +113,8 @@ Vendor Maven check against https://repo.maven.apache.org/maven2: 15 jar(s) check
 ```
 
 * `vendor.mavenCheck.url` sets another repository (a Nexus or Artifactory mirror, or a `file:` folder); Maven Central is the default.
-* Behind a company proxy, set `vendor.http.proxy` (or the usual `systemProp.https.proxyHost`/`proxyPort`) and, for a proxy that inspects TLS, `vendor.http.trustCerts`; see [Identifying jars in a repository](distributor.md#identifying-jars-in-a-repository-vendoridentify).
-* `vendor.strict=true` turns the `differs`, `dependencies` and `licenses` findings into a build failure, for example in CI; `vendor.checks.off=maven` keeps them warnings even then. (The deprecated `vendor.mavenCheck.failOn` still works and can add `notfound`.)
+* Behind a company proxy, set Gradle's usual `systemProp.https.proxyHost`/`proxyPort` in `gradle.properties` and, for a proxy that inspects TLS, `vendor.http.trustCerts`; see [Behind a company proxy](distributor.md#behind-a-company-proxy).
+* `vendor.strict=true` turns the `differs`, `dependencies` and `licenses` findings into a build failure, for example in CI; `vendor.checks.off=maven` keeps them warnings even then.
 * With a [licence policy](#licence-policy), the licences of the published `pom.xml` are checked as well; the report lists them for every jar.
 * The task needs network access to the repository; it is never part of `packageVendorDistribution`.
 

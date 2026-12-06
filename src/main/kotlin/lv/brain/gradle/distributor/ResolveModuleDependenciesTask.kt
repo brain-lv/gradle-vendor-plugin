@@ -28,7 +28,9 @@ import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.LocalState
+import org.gradle.api.logging.Logger
 import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -46,15 +48,22 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
     @get:Internal
     abstract val vendorDir: DirectoryProperty
 
-    /** Folders and files below [vendorDir] that are never scanned, see [VendorDistributorSettingsExtension.scanExcludes]. */
+    /** Folders and files below [vendorDir] that are never scanned, see [VendorDistributorSettingsExtension.exclude]. */
     @get:Input
     abstract val scanExcludes: ListProperty<String>
+
+    /**
+     * When not empty, only the jars one of these categories takes are read and fingerprinted; jars outside every
+     * category are ignored. Empty: every jar (a default category, or a custom classifier).
+     */
+    @get:Input
+    abstract val scannedCategories: ListProperty<CategoryRule>
 
     /** The jars below [vendorDir] that are scanned; `ivy/`, `build/`, hidden folders and [scanExcludes] are left out. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val vendorJars: FileTree
-        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes)
+        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes, scannedCategories)
 
     /** The name of [vendorDir]; include patterns may start with it. */
     @get:Input
@@ -117,6 +126,10 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
     /** Classes and packages that the dependency check ignores. */
     @get:Input
     abstract val dependencyExcludeClasses: ListProperty<String>
+
+    /** Classes and packages of `vendor.ignore`: ignored like [dependencyExcludeClasses], and for the Java version too. */
+    @get:Input
+    abstract val ignoreClasses: ListProperty<String>
 
     /** Jars (path prefix or Ant-style pattern) that the dependency check ignores. */
     @get:Input
@@ -183,6 +196,11 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
     @get:OutputFile
     abstract val dependencyGraphFile: RegularFileProperty
 
+    /** The detail logs, one file per part (`jars.log`, `identity.log`, `dependencies.log`, ...); none when not set. */
+    @get:OutputDirectory
+    @get:Optional
+    abstract val logDir: DirectoryProperty
+
     /** Remembers what each jar references, so a jar whose content did not change is not read again. */
     @get:LocalState
     abstract val scanCacheDir: DirectoryProperty
@@ -195,7 +213,7 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         fallbackCategory.convention("core")
         skipUnclassified.convention(false)
         compilePackages.convention(emptyList())
-        compileVisibility.convention("protected")
+        compileVisibility.convention("package")
         jvmVersion.convention(JvmVersionPolicy.MAIN)
         jvmVersionOverrides.convention(emptyMap())
         dependencyExcludeClasses.convention(emptyList())
@@ -206,12 +224,13 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         missingClasses.convention(MISSING_WARN)
         jpmsCheck.convention(MISSING_WARN)
         missingClassesScope.convention(SCOPE_VENDOR)
+        ignoreClasses.convention(emptyList())
         licenseAllow.convention(emptyList())
         licenseDeny.convention(emptyList())
         licenseUnknown.convention(MISSING_WARN)
     }
 
-    private fun jvmVersionOf(inventory: List<JarMetadata>): (JarMetadata, RawReferences) -> Int? {
+    private fun jvmVersionOf(inventory: List<JarMetadata>, logger: Logger): (JarMetadata, RawReferences) -> Int? {
         val overrides = jvmVersionOverrides.get()
         val known = inventory.flatMapTo(HashSet()) { listOf(it.moduleId, it.artifactId) }
         val unknown = overrides.keys.filter { it !in known }
@@ -243,12 +262,25 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         }
     }
 
-    /** Selects the jars, resolves their dependencies and writes [dependencyGraphFile]. */
+    /**
+     * Selects the jars, resolves their dependencies and writes [dependencyGraphFile], with the details of each step in
+     * a file of [logDir]; the build log ends with where they are, also when the task fails.
+     */
     @TaskAction
     fun resolveDependencies() {
+        val logs = VendorLogs(logDir.orNull?.asFile, logger, "resolveVendorModules")
+        try {
+            resolve(logs)
+        } finally {
+            logs.announce()
+        }
+    }
+
+    private fun resolve(logs: VendorLogs) {
         val rootDir = vendorDir.get().asFile
         val rules = categoryRules.get()
-        val report = ModuleGraphReport(logger)
+        val report = ModuleGraphReport(logs.logger(VendorLogs.JARS))
+        val graphReport = ModuleGraphReport(logs.logger(VendorLogs.DEPENDENCIES))
         val selection = VendorJarScanner.selectJars(
             vendorRoot = rootDir,
             rules = rules,
@@ -264,22 +296,24 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         }
 
         val identities = identitiesFile.orNull?.asFile?.let(JarIdentities::read).orEmpty()
-        val inventory = VendorInventory.build(selection, defaultOrg.get(), defaultVersion.get(), groupRules.get(), logger, identities)
-        val classExcludes = ClassExcludes(dependencyExcludeClasses.get())
+        val inventory = VendorInventory.build(selection, defaultOrg.get(), defaultVersion.get(), groupRules.get(), logs.logger(VendorLogs.IDENTITY), identities)
+        val classExcludes = ClassExcludes(dependencyExcludeClasses.get() + ignoreClasses.get())
+        val versionExcludes = ClassExcludes(ignoreClasses.get())
         val jarExcludes = JarExcludes(dependencyExcludeJars.get(), rootDir.name)
         val ignoredJars: Set<String> = inventory
             .filter { jarExcludes.excludes(it.file.relativeTo(rootDir).invariantSeparatorsPath) }
             .mapTo(LinkedHashSet()) { it.moduleId }
-        val checks = VendorJarChecks(inventory, ignoredJars, logger)
-        checks.reportIdentities(rootDir, defaultOrg.get(), groupRules.get(), identifyRepository.orNull)
+        val checks = VendorJarChecks(inventory, ignoredJars, logs.logger(VendorLogs.CHECKS))
+        checks.reportIdentities(rootDir, defaultOrg.get(), groupRules.get(), identifyRepository.orNull, logs.logger(VendorLogs.IDENTITY))
 
         val cache = JarScanCache(scanCacheDir.orNull?.asFile)
         val references = ConcurrentHashMap<String, RawReferences>()
         fun referencesOf(meta: JarMetadata): RawReferences =
             references[meta.moduleId] ?: cache.references(meta.file, meta.contentKey, meta.definedClasses)
+                .let { raw -> if (versionExcludes.isEmpty) raw else raw.withoutClassVersions { synchronized(versionExcludes) { versionExcludes.excludes(it) } } }
                 .also { references.putIfAbsent(meta.moduleId, it) }
 
-        val graph = ModuleGraphBuilder(inventory, ignoredJars, classExcludes, ::referencesOf, logger)
+        val graph = ModuleGraphBuilder(inventory, ignoredJars, classExcludes, ::referencesOf, logs.logger(VendorLogs.DEPENDENCIES))
         inventory.parallelStream().forEach { referencesOf(it) }
         graph.reportSharedClasses()
         graph.collectEdges()
@@ -303,10 +337,10 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         report.excludes(classExcludes, jarExcludes, ignoredJars)
 
         val (acyclicEdges, brokenCycles) = DependencyCycles.breakCycles(graph.edges, graph.strength)
-        report.brokenCycles(brokenCycles, graph.evidence)
+        graphReport.brokenCycles(brokenCycles, graph.evidence)
         val topologicalOrder = DependencyCycles.topologicalSort(acyclicEdges)
         val reduction = DependencyReduction.reduce(acyclicEdges, topologicalOrder)
-        report.redundantEdges(reduction, acyclicEdges)
+        graphReport.redundantEdges(reduction, acyclicEdges)
         val apiEdges: Map<String, LinkedHashSet<String>>? = compileReasons?.let { compile ->
             val contracted = DependencyReduction.contract(acyclicEdges, compile.keys)
             DependencyReduction.reduce(contracted, topologicalOrder.filter { it in compile }).edges
@@ -315,7 +349,7 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         val modules = ModuleGraphJson.modules(
             ModuleGraphJson.Graph(
                 topologicalOrder, inventory.associateBy { it.moduleId }, reduction.edges, apiEdges, compileReasons,
-                jvmVersionOf(inventory)
+                jvmVersionOf(inventory, logs.logger(VendorLogs.CHECKS))
             ),
             graph, rootDir, ::referencesOf
         )
@@ -345,5 +379,6 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
                 "brokenCycles" to ModuleGraphJson.brokenCycles(brokenCycles, graph.evidence)
             )
         )
+        logs.text(VendorLogs.DEPENDENCY_MAP, DependencyMapText.render(modules, brokenCycles.size, reduction.redundant.size))
     }
 }

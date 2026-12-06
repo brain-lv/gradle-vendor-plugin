@@ -152,8 +152,8 @@ internal object VendorDistributionOverlap {
                 "Vendor distributions publish the same module with different content, so a build could get either one:\n" +
                     conflicts.entries.take(20).joinToString("\n") { (gav, list) -> "  $gav in ${list.joinToString { it.first }}" } +
                     (if (conflicts.size > 20) "\n  ..." else "") +
-                    "\nBuild one of the distributions with its own vendor.defaultGroup (and set vendor.<name>.defaultGroup to the " +
-                    "same value here), or give the jar distinct coordinates with a vendor.rule.<n> in its distributor."
+                    "\nBuild one of the distributions with its own vendor.group and vendor.jarGroup, or give the jar distinct " +
+                    "coordinates with a vendor.rule.<n> in its distributor."
             )
         }
         return perDistribution
@@ -290,6 +290,14 @@ open class VendorDistribution internal constructor(
 ) {
     private val modules: List<VendorModuleRef> by lazy { VendorModuleLookup.list(vendorHomeDir) }
 
+    /** `<vendor.group>.bundle` of the distributor, read from the distribution. */
+    private val bundleGroup: String by lazy {
+        VendorRepositoryLayout.bundleGroup(vendorHomeDir) ?: throw IllegalStateException(
+            "The vendor distribution ${vendorConfig.displayName} ($vendorHomeDir) has no bundles (no ivy/<group>.bundle folder): " +
+                "its distributor declared no category or put no jar into one."
+        )
+    }
+
     /** The name from `vendor.distributions`, or `default`. */
     val name: String get() = vendorConfig.displayName
 
@@ -297,10 +305,10 @@ open class VendorDistribution internal constructor(
      * The dependency notation of a category bundle: every jar of that category with its dependencies.
      *
      * @param category the category name used by the distributor, e.g. `client`.
-     * @return `<defaultGroup>.bundle:<category>:<version>`.
+     * @return `<group>.bundle:<category>:<version>`, with the `vendor.group` of the distributor.
      */
     fun bundle(category: String): String =
-        "${vendorConfig.defaultGroup}.bundle:$category:${vendorConfig.version}"
+        "$bundleGroup:$category:${vendorConfig.version}"
 
     /**
      * The dependency notation of one module of the distribution, found by name.
@@ -322,7 +330,7 @@ open class VendorDistribution internal constructor(
      */
     @JvmOverloads
     fun module(group: String? = null, name: String): String =
-        VendorModuleLookup.find(modules, group, name, bundleGroup = "${vendorConfig.defaultGroup}.bundle")
+        VendorModuleLookup.find(modules, group, name, bundleGroup = bundleGroup)
 
     /**
      * A file or folder of the unpacked distribution, for example a configuration file shipped by the vendor.
