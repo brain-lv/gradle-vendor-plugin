@@ -8,6 +8,7 @@
 package lv.brain.gradle.dsl
 
 import lv.brain.gradle.support.GradleEnv
+import lv.brain.gradle.support.TestDefaults
 import lv.brain.gradle.support.SyntheticJars
 import lv.brain.gradle.support.zipEntries
 import org.gradle.testkit.runner.TaskOutcome
@@ -18,7 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** Typo and deprecation warnings, the settings that replaced several keys, `property(...)` and `initVendorDistributor`. */
+/** Typo warnings, the required settings, `property(...)` and `initVendorDistributor`. */
 class SimplerConfigTest {
 
     @TempDir
@@ -37,13 +38,12 @@ class SimplerConfigTest {
     }
 
     @Test
-    fun `a typo and an old key are named, the old key still works, and a jar of no category is reported`() {
-        createSdk("vendor.compilePackage=com.acme", "vendor.slimZip=true")
+    fun `a typo is named and a jar of no category is reported`() {
+        createSdk("vendor.compilePackage=com.acme", "vendor.zip=both")
 
         val result = GradleEnv.build(sdk, "packageVendorDistribution")
 
         assertTrue("Unknown key vendor.compilePackage in vendor.properties, did you mean vendor.compilePackages?" in result.output, result.output)
-        assertTrue("vendor.slimZip is deprecated" in result.output && "vendor.zip=both" in result.output, result.output)
         assertEquals(TaskOutcome.SUCCESS, result.task(":packageVendorSlimDistribution")?.outcome, result.output)
         assertTrue(File(sdk, "build/distributions/vendor-sdk-2026.1.0.zip").isFile)
         assertTrue("1 jar(s) match no category and are left out of the distribution: tools/unmatched-1.0.jar" in result.output, result.output)
@@ -104,6 +104,156 @@ class SimplerConfigTest {
         assertTrue("Vendor group: client/lib/api-1.0.jar -> lv.brain.vendor.client:api:1.0 (not recovered, default group)" in output, output)
         assertTrue("the group of 1 jar(s) could not be recovered" in output && "  client/lib/api-1.0.jar -> lv.brain.vendor.client:api:1.0" in output, output)
         assertTrue("vendor.identify=central" in output, output)
+    }
+
+    @Test
+    fun `a manifest without a group is guessed from packages or reported as partly recovered`() {
+        createSdk()
+        SyntheticJars.write(File(sdk, "vendor/client/lib/engine-3.0.jar"), mapOf(
+            "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\r\nImplementation-Title: engine\r\nImplementation-Version: 3.0\r\n\r\n".toByteArray(),
+            "com/acme/engine/E.class" to SyntheticJars.clazz("com/acme/engine/E")
+        ))
+        SyntheticJars.write(File(sdk, "vendor/client/lib/flat-1.0.jar"), mapOf(
+            "META-INF/MANIFEST.MF" to "Manifest-Version: 1.0\r\nImplementation-Title: flat\r\nImplementation-Version: 1.0\r\n\r\n".toByteArray(),
+            "Flat.class" to SyntheticJars.clazz("Flat")
+        ))
+
+        val output = GradleEnv.build(sdk, "resolveVendorModules", "--info").output
+
+        assertTrue("Vendor group: client/lib/engine-3.0.jar -> com.acme.engine:engine:3.0 (name and version from MANIFEST.MF, group guessed" in output, output)
+        assertTrue("the group of 1 jar(s) is guessed from their module name or packages, their manifest names none: com.acme.engine (1)" in output, output)
+        assertTrue("1 partly recovered (name and version from the manifest, no group), 1 not recovered" in output, output)
+        val warning = output.substringAfter("could not be recovered")
+        assertTrue("no package to guess one from:\n    client/lib/flat-1.0.jar -> lv.brain.vendor:flat:1.0" in warning, output)
+        assertTrue("no vendor.rule.<n>:\n    client/lib/api-1.0.jar -> lv.brain.vendor.client:api:1.0" in warning, output)
+    }
+
+    @Test
+    fun `a package rule names the group of the jars with classes in that package`() {
+        createSdk("vendor.rule.1=package:com.acme -> com.acme.sdk vendor-private")
+
+        val output = GradleEnv.build(sdk, "resolveVendorModules", "--info").output
+
+        assertTrue("Vendor group: client/lib/api-1.0.jar -> com.acme.sdk:api:1.0 (vendor.rule package:com.acme -> com.acme.sdk)" in output, output)
+        val graph = File(sdk, "build/vendor/module-dependencies.json").readText()
+        assertTrue("\"origin\": \"vendor-private\"" in graph || "\"origin\":\"vendor-private\"" in graph, graph)
+    }
+
+    @Test
+    fun `each part is logged in its own file, with the details also without --info, and the build says where`() {
+        createSdk("vendor.rule.1=package:com.acme -> com.acme.sdk")
+        SyntheticJars.write(File(sdk, "vendor/client/lib/web-2.0.jar"), mapOf(
+            "com/acme/web/Web.class" to SyntheticJars.clazz("com/acme/web/Web", bodyUses = "com/acme/Api")
+        ))
+
+        val output = GradleEnv.build(sdk, "resolveVendorModules").output
+
+        val logs = File(sdk, "build/vendor/logs")
+        // Gradle logs the canonical path: /private/var rather than /var on macOS, long names rather than RUNNER~1 on Windows.
+        val announced = checkNotNull(output.lines().firstOrNull { it.startsWith("Vendor details of resolveVendorModules: ") }) { output }
+        assertEquals(logs.canonicalFile, File(announced.removePrefix("Vendor details of resolveVendorModules: ").substringBefore(" (")).canonicalFile, output)
+        assertFalse("Vendor group: client/lib/api-1.0.jar" in output, output)
+        val identity = File(logs, "identity.log").readText()
+        assertTrue("Vendor group: client/lib/api-1.0.jar -> com.acme.sdk:api:1.0 (vendor.rule package:com.acme -> com.acme.sdk)" in identity, identity)
+        val jars = File(logs, "jars.log").readText()
+        assertTrue("skipped: tools/unmatched-1.0.jar" in jars && "WARN" in jars, jars)
+        val map = File(logs, "dependency-map.log").readText()
+        assertTrue("web  com.acme.sdk:web:2.0  [client]  client/lib/web-2.0.jar" in map, map)
+        assertTrue("  -> api  (com.acme.web.Web" in map || "  -> api" in map, map)
+        assertTrue("  used by web" in map, map)
+        listOf("identity.log", "jars.log", "dependency-map.log").forEach { assertTrue(it in output, output) }
+    }
+
+    @Test
+    fun `rules are given in the settings block in order, before the vendor rule keys`() {
+        SyntheticJars.write(File(sdk, "vendor/tools/legacy-3.1.jar"), mapOf("org/legacy/L.class" to SyntheticJars.clazz("org/legacy/L")))
+        createSdk(
+            "vendor.rule.1=^(api)-(\\d.*)\\.jar$ -> com.from.file",
+            settingsBlock = "vendorDistributor {\n" +
+                "    rules {\n" +
+                "        packages(\"com.acme\", \"com.acme.sdk\", \"vendor-private\")\n" +
+                "        file(\"\"\"^(unmatched)-(\\d.*)\\.jar$\"\"\", \"org.tools\")\n" +
+                "        packages(listOf(\"org.legacy\", \"org.old\"), \"org.legacy\", \"open-source\")\n" +
+                "    }\n" +
+                "    property(\"vendor.category.tools\", \"tools\")\n" +
+                "}\n"
+        )
+
+        GradleEnv.build(sdk, "resolveVendorModules")
+
+        val identity = File(sdk, "build/vendor/logs/identity.log").readText()
+        assertTrue("client/lib/api-1.0.jar -> com.acme.sdk:api:1.0 (vendor.rule package:com.acme -> com.acme.sdk)" in identity, identity)
+        assertTrue("tools/unmatched-1.0.jar -> org.tools:unmatched:1.0 (vendor.rule ^(unmatched)" in identity, identity)
+        assertTrue("tools/legacy-3.1.jar -> org.legacy:legacy:3.1 (vendor.rule package:org.legacy,org.old -> org.legacy)" in identity, identity)
+        val graph = File(sdk, "build/vendor/module-dependencies.json").readText()
+        assertTrue("vendor-private" in graph && "open-source" in graph, graph)
+    }
+
+    @Test
+    fun `a wrong rule in the settings block names the rule`() {
+        createSdk(settingsBlock = "vendorDistributor { rules { packages(\"com.acme\", \"com.acme\", \"public\") } }\n")
+
+        val output = GradleEnv.buildAndFail(sdk, "help").output
+
+        assertTrue("rules { packages(com.acme, ...) }" in output, output)
+    }
+
+    @Test
+    fun `vendor properties sets the bundle group and the jar group, the settings block overrides them`() {
+        createSdk("vendor.group=com.acme.vendor", "vendor.jarGroup=com.acme.unknown")
+
+        val output = GradleEnv.build(sdk, "packageVendorDistribution").output
+
+        val entries = zipEntries(File(sdk, "build/distributions/vendor-sdk-2026.1.0.zip")).keys
+        assertTrue(entries.any { it.startsWith("ivy/com.acme.vendor.bundle/client-") }, "$entries")
+        assertTrue(entries.any { it.startsWith("ivy/com.acme.unknown.client/api-") }, "$entries")
+        assertTrue("could not be recovered, so they got a default group under com.acme.unknown" in output, output)
+
+        File(sdk, "settings.gradle.kts").appendText("vendorDistributor { jarGroup.set(\"org.unidentified\") }\n")
+        GradleEnv.build(sdk, "resolveVendorModules")
+        val identity = File(sdk, "build/vendor/logs/identity.log").readText()
+        assertTrue("client/lib/api-1.0.jar -> org.unidentified.client:api:1.0" in identity, identity)
+    }
+
+    @Test
+    fun `the groups and the categories can be set in the settings block alone`() {
+        createSdk(
+            TestDefaults.OPT_OUT,
+            settingsBlock = """
+                vendorDistributor {
+                    group.set("com.acme.sdk")
+                    jarGroup.set("com.acme.lib")
+                    category("tools") { include("tools/**") }
+                }
+            """.trimIndent()
+        )
+
+        GradleEnv.build(sdk, "packageVendorDistribution")
+
+        val entries = zipEntries(File(sdk, "build/distributions/vendor-sdk-2026.1.0.zip")).keys
+        assertTrue(entries.any { it.startsWith("ivy/com.acme.sdk.bundle/client-") }, "$entries")
+        assertTrue(entries.any { it.startsWith("ivy/com.acme.sdk.bundle/tools-") }, "$entries")
+        assertTrue(entries.any { it.startsWith("ivy/com.acme.lib.client/api-") }, "$entries")
+    }
+
+    @Test
+    fun `a missing group, jar group or category stops the build with an example`() {
+        SyntheticJars.write(File(sdk, "vendor/api-1.0.jar"), mapOf("com/acme/Api.class" to SyntheticJars.clazz("com/acme/Api")))
+        File(sdk, "vendor.properties").writeText("${TestDefaults.OPT_OUT}\nvendor.version=1.0.0\n")
+        File(sdk, "settings.gradle.kts").writeText("plugins { id(\"lv.brain.vendor-distributor\") }\nrootProject.name = \"vendor-sdk\"\n")
+        File(sdk, "build.gradle.kts").writeText("")
+
+        val output = GradleEnv.buildAndFail(sdk, "packageVendorDistribution").output
+
+        assertTrue("vendor.group, vendor.jarGroup, a category (vendor.category.<name>) must be set" in output, output)
+        assertTrue("jarGroup.set(\"com.acme.unknown\")" in output && "vendor.category.core=**" in output, output)
+
+        File(sdk, "vendor.properties").appendText("vendor.group=com.acme\nvendor.jarGroup=com.acme.lib\n")
+        val noCategory = GradleEnv.buildAndFail(sdk, "packageVendorDistribution").output
+        assertTrue("a category (vendor.category.<name>) must be set" in noCategory && "vendor.group," !in noCategory, noCategory)
+
+        File(sdk, "vendor.properties").appendText("vendor.category.core=**\n")
+        GradleEnv.build(sdk, "packageVendorDistribution")
     }
 
     @Test

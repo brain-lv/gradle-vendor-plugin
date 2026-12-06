@@ -100,7 +100,7 @@ abstract class BuildCacheTest(dsl: Dsl) : PluginTestBase(dsl) {
         assertOutcome(TaskOutcome.SUCCESS, gradle(sdkDir, "packageVendorDistribution", "--build-cache"))
         assertOutcome(TaskOutcome.UP_TO_DATE, gradle(sdkDir, "packageVendorDistribution", "--build-cache"))
 
-        properties.appendText("vendor.dependencyExcludeClasses=org.leak\n")
+        properties.appendText("vendor.dependencies.ignore=org.leak\n")
         assertOutcome(TaskOutcome.SUCCESS, gradle(sdkDir, "packageVendorDistribution", "--build-cache"), listOf(":resolveVendorModules"))
 
         properties.writeText(original)

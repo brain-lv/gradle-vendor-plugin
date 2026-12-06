@@ -87,12 +87,13 @@ class VendorCompileSplitTest {
         }
     }
 
-    private fun resolve(vendorDir: File, compilePackages: List<String>): Map<String, Any?> {
+    private fun resolve(vendorDir: File, compilePackages: List<String>, visibility: String? = null): Map<String, Any?> {
         val project = ProjectBuilder.builder().withProjectDir(tempDir).build()
         val task = project.tasks.register("resolveDeps", ResolveModuleDependenciesTask::class.java) {
             this.vendorDir.set(vendorDir)
             this.dependencyGraphFile.set(File(tempDir, "build/module-dependencies.json"))
             this.compilePackages.set(compilePackages)
+            visibility?.let { this.compileVisibility.set(it) }
         }.get()
         task.resolveDependencies()
         @Suppress("UNCHECKED_CAST")
@@ -135,7 +136,7 @@ class VendorCompileSplitTest {
         jar(vendorDir, "hidden-1.0.jar", "org/hidden/Hidden" to clazz("org/hidden/Hidden"))
         jar(vendorDir, "other-1.0.jar", "org/other/Other" to clazz("org/other/Other"))
 
-        val json = resolve(vendorDir, listOf("com.vendor"))
+        val json = resolve(vendorDir, listOf("com.vendor"), visibility = "protected")
 
         assertEquals(true, json["compileSplit"])
         assertEquals(setOf("vendor-api", "lib", "deep"), compiles(json))
@@ -173,9 +174,13 @@ class VendorCompileSplitTest {
             jar(vendorDir, "$artifact-1.0.jar", "org/$name" to clazz("org/$name"))
         }
 
-        val json = resolve(vendorDir, listOf("com.vendor"))
+        val json = resolve(vendorDir, listOf("com.vendor"), visibility = "protected")
 
         assertEquals(setOf("vendor-api", "sup", "ifc", "fld", "gen", "arr", "exc", "prot"), compiles(json))
+
+        // the default, package, also counts package-private members, but never private ones
+        File(tempDir, "build").deleteRecursively()
+        assertEquals(setOf("vendor-api", "sup", "ifc", "fld", "gen", "arr", "exc", "prot", "pkg"), compiles(resolve(vendorDir, listOf("com.vendor"))))
     }
 
     @Test

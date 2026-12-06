@@ -103,7 +103,7 @@ class ReleaseSafetyFeaturesTest {
     @Test
     fun `one build uses the distributions of two vendors side by side`() {
         createSdk(File(tmp, "acme"), "acme")
-        createSdk(File(tmp, "beta"), "beta", "vendor.defaultGroup=com.beta\n")
+        createSdk(File(tmp, "beta"), "beta", "vendor.group=com.beta\nvendor.jarGroup=com.beta\n")
         GradleEnv.build(File(tmp, "acme"), "packageVendorDistribution")
         GradleEnv.build(File(tmp, "beta"), "packageVendorDistribution")
 
@@ -114,13 +114,13 @@ class ReleaseSafetyFeaturesTest {
             vendor.acme.version=2026.1.0
             vendor.acme.localZip=../acme/build/distributions/vendor-sdk-2026.1.0.zip
             vendor.beta.version=2026.1.0
-            vendor.beta.defaultGroup=com.beta
             vendor.beta.localZip=../beta/build/distributions/vendor-sdk-2026.1.0.zip
             """.trimIndent() + "\n",
             "implementation(vendor.from(\"acme\").bundle(\"core\")); implementation(vendor.from(\"beta\").bundle(\"core\"))"
         )
         val output = GradleEnv.build(app, "printClasspaths").output
 
+        // The consumer reads com.beta.bundle from the distribution itself.
         assertEquals(listOf("acme-1.0.jar", "beta-1.0.jar"), classpath(output, "RUNTIME"), output)
         assertTrue(File(app, ".vendor/acme/2026.1.0").isDirectory && File(app, ".vendor/beta/2026.1.0").isDirectory)
 

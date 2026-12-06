@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.support.TestDefaults
 import groovy.json.JsonSlurper
 import org.gradle.testfixtures.ProjectBuilder
 import org.gradle.testkit.runner.GradleRunner
@@ -88,7 +89,7 @@ class ResolveCycleEvidenceTest {
         )
 
         val output = GradleRunner.create()
-            .withProjectDir(tempDir)
+            .withProjectDir(TestDefaults.ensure(tempDir))
             .withPluginClasspath()
             .withArguments("resolveVendorModules")
             .build()
@@ -104,7 +105,7 @@ class ResolveCycleEvidenceTest {
     }
 
     private fun resolve(vendorDir: File): List<Map<*, *>> {
-        val project = ProjectBuilder.builder().withProjectDir(tempDir).build()
+        val project = ProjectBuilder.builder().withProjectDir(TestDefaults.ensure(tempDir)).build()
         val task = project.tasks.register("resolveDeps", ResolveModuleDependenciesTask::class.java) {
             this.vendorDir.set(vendorDir)
             this.dependencyGraphFile.set(File(tempDir, "build/module-dependencies.json"))

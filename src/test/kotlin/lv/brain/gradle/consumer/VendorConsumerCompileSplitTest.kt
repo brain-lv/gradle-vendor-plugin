@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.consumer
 
+import lv.brain.gradle.support.TestDefaults
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -154,7 +155,7 @@ class VendorConsumerCompileSplitTest {
         buildSdk(compilePackages = "com.demo")
         setUpApp(appSource = "package app;\npublic class App { org.lite.Util util; }\n")
 
-        val result = GradleRunner.create().withProjectDir(appDir).withPluginClasspath()
+        val result = GradleRunner.create().withProjectDir(TestDefaults.ensure(appDir)).withPluginClasspath()
             .withArguments("compileJava", "--stacktrace").buildAndFail()
 
         assertTrue("package org.lite does not exist" in result.output, result.output)
@@ -166,7 +167,7 @@ class VendorConsumerCompileSplitTest {
         localMavenLite("3.12")
         setUpApp(extraDependencies = "implementation 'org.lite:commons-lite:3.12'")
 
-        val result = GradleRunner.create().withProjectDir(appDir).withPluginClasspath()
+        val result = GradleRunner.create().withProjectDir(TestDefaults.ensure(appDir)).withPluginClasspath()
             .withArguments("compileJava").buildAndFail()
 
         val message = result.output
@@ -191,7 +192,7 @@ class VendorConsumerCompileSplitTest {
         // every source set is checked before its own compile task
         assertTrue(":verifyTestVendorClasspath" in gradle(appDir, "compileTestJava"))
 
-        val second = GradleRunner.create().withProjectDir(appDir).withPluginClasspath().withArguments("compileJava").build()
+        val second = GradleRunner.create().withProjectDir(TestDefaults.ensure(appDir)).withPluginClasspath().withArguments("compileJava").build()
         assertEquals("UP_TO_DATE", second.task(":verifyVendorClasspath")?.outcome?.name, second.output)
     }
 
@@ -220,7 +221,7 @@ class VendorConsumerCompileSplitTest {
 
     private fun gradle(dir: File, vararg args: String): String =
         GradleRunner.create()
-            .withProjectDir(dir)
+            .withProjectDir(TestDefaults.ensure(dir))
             .withPluginClasspath()
             .withArguments(*args, "--stacktrace")
             .build()

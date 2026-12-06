@@ -53,7 +53,7 @@ object GradleEnv {
         }
 
     fun runner(projectDir: File, vararg args: String): GradleRunner {
-        val runner = GradleRunner.create().withProjectDir(projectDir).withPluginClasspath()
+        val runner = GradleRunner.create().withProjectDir(TestDefaults.ensure(projectDir)).withPluginClasspath()
         val home = gradleHome
         val version = gradleVersion
         when {

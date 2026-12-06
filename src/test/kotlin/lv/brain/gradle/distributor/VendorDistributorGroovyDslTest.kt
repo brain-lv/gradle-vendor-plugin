@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.support.TestDefaults
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -58,7 +59,7 @@ class VendorDistributorGroovyDslTest {
         )
 
         val result = GradleRunner.create()
-            .withProjectDir(projectDir)
+            .withProjectDir(TestDefaults.ensure(projectDir))
             .withPluginClasspath()
             .withArguments("packageVendorDistribution", "--stacktrace")
             .forwardOutput()
@@ -96,7 +97,7 @@ class VendorDistributorGroovyDslTest {
             """.trimIndent()
         )
 
-        GradleRunner.create().withProjectDir(projectDir).withPluginClasspath()
+        GradleRunner.create().withProjectDir(TestDefaults.ensure(projectDir)).withPluginClasspath()
             .withArguments("packageVendorDistribution", "--stacktrace").forwardOutput().build()
 
         ZipFile(File(projectDir, "build/distributions/vendor-sdk-2026.1.0.zip")).use { zf ->

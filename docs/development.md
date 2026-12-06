@@ -11,12 +11,12 @@
 
 ```
 
-The tests cover the Groovy and Kotlin DSL, Isolated Projects and the configuration cache, and the integration tests run on pinned Gradle 8 and 9 versions (currently 8.14.6 and 9.9.1). A Gradle deprecation warning fails these runs.
+The tests cover the Groovy and Kotlin DSL, Isolated Projects and the configuration cache, and the integration tests run on pinned Gradle 8 and 9 versions (currently 8.14.6 and 9.9.2). A Gradle deprecation warning fails these runs.
 
 ```
 ./gradlew integrationTestGradle9 -PintegrationGradle9=9.9.2            another version (same for integrationGradle8)
 ./gradlew integrationTest -PintegrationGradleHome8=/opt/gradle-8.14.6 \
-                          -PintegrationGradleHome9=/opt/gradle-9.9.1   installed distributions instead of a download
+                          -PintegrationGradleHome9=/opt/gradle-9.9.2   installed distributions instead of a download
 ./gradlew integrationTest -PintegrationWarningMode=all                 print deprecations instead of failing on them
 ```
 
@@ -33,3 +33,21 @@ gradle/update-verification-metadata.sh
 It downloads everything into an empty Gradle home, adds the checksums of new versions and stops if a version that is already listed is served with a different checksum.
 
 Dependabot proposes updates every Monday, at the earliest 7 days after a release. For its pull requests the workflow `Dependabot verification metadata` runs the same script, commits the new checksums to the pull request and starts CI on that commit. Review the release notes of the update before merging.
+
+## Releasing
+
+A release starts from a pull request into `main` that changes `version` in `build.gradle.kts`:
+
+1. Set the new version in `build.gradle.kts`, for example `version = "4.1.0"`.
+2. Open the pull request. Its title becomes the title of the GitHub release and its description becomes the release notes, so write them for the people who use the plugins.
+3. While the pull request is open, the `Release / check` job says whether merging it releases. It fails when merging would release and the description is empty.
+4. Merge. The workflow `Release` runs `./gradlew check publishPlugins` on the merge commit in the `plugin-portal` environment, and after a successful publish creates the tag `v<version>` and the GitHub release.
+
+Merging does not release when the version already has a tag `v<version>`, when it ends with `-SNAPSHOT`, or when the pull request has the label `no-release`. To change the notes after the release, edit the GitHub release.
+
+A release created by hand in the GitHub UI still publishes through the workflow `Publish to Gradle Plugin Portal`; its tag must match the version in `build.gradle.kts`.
+
+Repository settings that make this safe:
+
+- Require the `Release / check` and CI jobs as status checks on `main`, so a release can only come from a green pull request.
+- Give the `plugin-portal` environment required reviewers if every publish should wait for an approval.

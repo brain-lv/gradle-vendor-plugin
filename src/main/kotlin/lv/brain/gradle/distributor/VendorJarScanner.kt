@@ -65,11 +65,26 @@ object VendorJarScanner {
     const val IVY_DIR_NAME = "ivy"
     private const val GRADLE_PLUGINS_DIR = "META-INF/gradle-plugins/"
 
-    fun jarTree(vendorDir: DirectoryProperty, scanExcludes: Provider<List<String>>): FileTree =
-        vendorDir.asFileTree.matching {
+    /**
+     * The jars below [vendorDir] that the distributor reads, without [scanExcludes]. With [categories], only the jars
+     * one of them takes: jars outside every category are neither read nor fingerprinted.
+     */
+    fun jarTree(
+        vendorDir: DirectoryProperty,
+        scanExcludes: Provider<List<String>>,
+        categories: Provider<List<CategoryRule>>? = null
+    ): FileTree {
+        val dirName = vendorDir.get().asFile.name
+        val tree = vendorDir.asFileTree.matching {
             include("**/*.jar", "**/*.JAR")
-            exclude(ScanExcludes.gradlePatterns(scanExcludes.getOrElse(emptyList()), vendorDir.get().asFile.name))
+            exclude(ScanExcludes.gradlePatterns(scanExcludes.getOrElse(emptyList()), dirName))
         }
+        val rules = categories?.getOrElse(emptyList()).orEmpty()
+        if (rules.isEmpty()) return tree
+        return tree.matching {
+            include { element -> element.isDirectory || rules.any { it.matches(element.relativePath.pathString, dirName) } }
+        }
+    }
 
     fun selectJars(
         vendorRoot: File,
@@ -193,7 +208,9 @@ object VendorJarScanner {
     /**
      * The coordinates of a jar and where they come from, in this order: its own `pom.properties` or `pom.xml`, a
      * `vendor.rule.<n>` (jars a rule matches are not looked up), a repository that holds exactly this file ([found] by
-     * SHA-1), a repository file of the same name ([found] by name), the manifest, and the file name.
+     * SHA-1), a repository file of the same name ([found] by name), the manifest, and the file name. A manifest that
+     * gives a name and a version but no group gets a group guessed from the jar's module name or packages
+     * ([IDENTITY_MANIFEST_GUESSED]); without any, the default group.
      */
     internal fun identify(
         jar: File,
@@ -206,9 +223,11 @@ object VendorJarScanner {
     ): Pair<JarCoordinates, String> {
         facts.pomProperties?.let { (g, a, v) -> return JarCoordinates(g, a, v) to IDENTITY_POM_PROPERTIES }
         fromPomXml(facts.singlePom)?.let { return it to IDENTITY_POM_XML }
-        matchingRule(jar, groupRules)?.let { (rule, match) ->
-            val artifactName = match.groupValues.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: jar.nameWithoutExtension
+        matchingRule(jar, groupRules, facts.definedClasses)?.let { (rule, match) ->
+            val (fileName, fileVersion) = if (rule.packages.isEmpty()) jar.nameWithoutExtension to null else parseFileName(jar)
+            val artifactName = match.groupValues.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: fileName
             val version = match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
+                ?: fileVersion
                 ?: cleanVersion(facts.manifest?.getValue("Implementation-Version"))
                 ?: defaultVersion
             return JarCoordinates(rule.group, artifactName, version) to IDENTITY_RULE
@@ -216,19 +235,27 @@ object VendorJarScanner {
 
         if (found?.source == JarIdentities.SHA1) return found.coordinates to IDENTITY_REPOSITORY_SHA1
         if (found?.source == JarIdentities.NAME) return found.coordinates to IDENTITY_REPOSITORY_NAME
-        fromManifest(facts.manifest, jar, defaultGroup)?.let { return it to IDENTITY_MANIFEST }
+        fromManifest(facts.manifest, jar, defaultGroup)?.let { coordinates ->
+            if (coordinates.group != defaultGroup) return coordinates to IDENTITY_MANIFEST
+            val guessed = guessGroup(facts) ?: return coordinates to IDENTITY_MANIFEST
+            return coordinates.copy(group = guessed) to IDENTITY_MANIFEST_GUESSED
+        }
 
         val group = "$defaultGroup.$category".replace('-', '.')
         val (fileArtifact, fileVersion) = parseFileName(jar)
         return JarCoordinates(group, fileArtifact, fileVersion ?: defaultVersion) to IDENTITY_FILE_NAME
     }
 
-    internal fun matchingRule(jar: File, groupRules: List<GroupRule>): Pair<GroupRule, MatchResult>? =
-        groupRules.firstNotNullOfOrNull { rule -> rule.regex.matchEntire(jar.name)?.let { rule to it } }
+    /** The first rule that takes [jar], by its file name or the packages of its [classes] (internal names). */
+    internal fun matchingRule(jar: File, groupRules: List<GroupRule>, classes: Collection<String>): Pair<GroupRule, MatchResult>? =
+        groupRules.firstNotNullOfOrNull { rule -> rule.match(jar.name, classes)?.let { rule to it } }
 
     internal const val IDENTITY_POM_PROPERTIES = "pom.properties"
     internal const val IDENTITY_POM_XML = "pom.xml"
     internal const val IDENTITY_MANIFEST = "manifest"
+
+    /** Name and version from the manifest, the group guessed from the module name or the packages of the jar. */
+    internal const val IDENTITY_MANIFEST_GUESSED = "manifest-guessed"
     internal const val IDENTITY_RULE = "rule"
     internal const val IDENTITY_FILE_NAME = "file-name"
     internal const val IDENTITY_REPOSITORY_SHA1 = "repository-sha1"
@@ -309,6 +336,42 @@ object VendorJarScanner {
     private val PLACEHOLDER_GROUPS = setOf("undefined", "unknown", "null", "none", "n/a", "na", "tbd", "todo", "default", "-")
     private val GROUP_ID = Regex("""[A-Za-z_][A-Za-z0-9_.-]*""")
 
+    /**
+     * A group for a jar whose manifest names none, from the first of these that has at least two segments:
+     * `Automatic-Module-Name` or `Bundle-SymbolicName` without its last segment (`com.acme.client.api` gives
+     * `com.acme.client`, `org.example.engine` gives `org.example`), or the package most of its classes are in. At most
+     * three segments are kept.
+     */
+    internal fun guessGroup(facts: JarFacts): String? {
+        val symbolicName = facts.manifest?.getValue("Bundle-SymbolicName")?.substringBefore(";")?.trim()
+        val fromModuleNames = listOf(facts.automaticModuleName, symbolicName)
+            .mapNotNull { name -> name?.takeIf { it.count { c -> c == '.' } >= 2 }?.substringBeforeLast('.') }
+        return (fromModuleNames + listOfNotNull(mainPackage(facts.definedClasses)))
+            .firstNotNullOfOrNull(::packageGroup)
+    }
+
+    private val PACKAGE_SEGMENT = Regex("[a-z][a-z0-9_]*")
+
+    private fun packageGroup(name: String): String? {
+        val segments = name.trim().split('.')
+        if (segments.size < 2 || segments.any { !PACKAGE_SEGMENT.matches(it) }) return null
+        return segments.take(3).joinToString(".")
+    }
+
+    /** The package most of [classes] (internal names) are in: three segments when nearly all share them, else two. */
+    internal fun mainPackage(classes: Collection<String>): String? {
+        val packages = classes.filter { '/' in it && !it.startsWith("META-INF/") && !it.endsWith("module-info") && !it.endsWith("package-info") }
+            .map { it.substringBeforeLast('/').replace('/', '.') }
+        if (packages.isEmpty()) return null
+        for (depth in 3 downTo 2) {
+            val counts = packages.filter { it.count { c -> c == '.' } >= depth - 1 }
+                .groupingBy { it.split('.').take(depth).joinToString(".") }.eachCount()
+            val best = counts.maxByOrNull { it.value } ?: continue
+            if (depth == 2 || best.value >= packages.size * 0.9) return best.key
+        }
+        return packages.first()
+    }
+
     internal fun usableGroup(raw: String?): String? {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty() || value.lowercase() in PLACEHOLDER_GROUPS || !GROUP_ID.matches(value)) return null
@@ -321,14 +384,19 @@ object VendorJarScanner {
 
     private fun fromManifest(attrs: Attributes?, jar: File, defaultGroup: String): JarCoordinates? = runCatching {
         attrs ?: return null
-        val version = listOf("Bundle-Version", "Implementation-Version", "Specification-Version")
-            .firstNotNullOfOrNull { cleanVersion(attrs.getValue(it)) }
-            ?: return null
-
         val symbolicName = attrs.getValue("Bundle-SymbolicName")?.substringBefore(";")?.trim()?.takeIf { it.isNotEmpty() }
         val implTitle = attrs.getValue("Implementation-Title")?.trim()?.takeIf { it.isNotEmpty() }
         val vendorId = usableGroup(attrs.getValue("Implementation-Vendor-Id"))
         val titleIsGroup = symbolicName == null && implTitle != null && GROUP_LIKE.matches(implTitle)
+        val manifestGroup = vendorId ?: implTitle.takeIf { titleIsGroup }
+
+        val version = listOf("Bundle-Version", "Implementation-Version", "Specification-Version")
+            .firstNotNullOfOrNull { cleanVersion(attrs.getValue(it)) }
+        if (version == null) {
+            // No version: only the group is worth taking; the name and version come from the file name.
+            val (fileName, fileVersion) = parseFileName(jar)
+            return JarCoordinates(manifestGroup ?: return null, safeSegment(fileName), fileVersion ?: return null)
+        }
 
         val name = when {
             symbolicName != null -> symbolicName
@@ -336,7 +404,6 @@ object VendorJarScanner {
             implTitle != null -> implTitle
             else -> return null
         }
-        val group = vendorId ?: implTitle.takeIf { titleIsGroup } ?: defaultGroup
-        JarCoordinates(group, safeSegment(name), version)
+        JarCoordinates(manifestGroup ?: defaultGroup, safeSegment(name), version)
     }.getOrNull()
 }

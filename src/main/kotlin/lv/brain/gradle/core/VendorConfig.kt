@@ -22,9 +22,32 @@ import java.io.Serializable
 data class GroupRule(
     val regex: Regex,
     val group: String,
-    val origin: String? = null
+    val origin: String? = null,
+    /** Packages (`com.acme.engine`): the rule takes a jar with classes in one of them or below; [regex] is not used then. */
+    val packages: List<String> = emptyList()
 ) : Serializable {
+    /** The rule as written: the file name regex, or `package:<packages>`. */
+    val pattern: String get() = if (packages.isEmpty()) regex.pattern else PACKAGE_PREFIX + packages.joinToString(",")
+
+    /**
+     * Whether the rule takes a jar.
+     *
+     * @param classes the internal names of the jar's classes (`com/acme/engine/Engine`), for a package rule.
+     * @return the match of the file name regex, an empty result for a package rule, or `null` when it does not match.
+     */
+    fun match(fileName: String, classes: Collection<String>): MatchResult? {
+        if (packages.isEmpty()) return regex.matchEntire(fileName)
+        val prefixes = packages.map { it.replace('.', '/') + "/" }
+        return if (classes.any { cls -> prefixes.any { cls.startsWith(it) } }) NO_GROUPS.matchEntire("") else null
+    }
+
     companion object {
+        /** Starts a rule that matches a jar by the packages of its classes instead of its file name. */
+        const val PACKAGE_PREFIX = "package:"
+        private val NEVER = Regex("(?!)")
+        private val NO_GROUPS = Regex("")
+        private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
+
         /** A public open-source library. */
         const val OPEN_SOURCE = "open-source"
 
@@ -43,17 +66,29 @@ data class GroupRule(
         /** The origins whose jars can be found in a public Maven repository. */
         val PUBLISHED_ORIGINS = setOf(OPEN_SOURCE, VENDOR_PUBLIC)
 
-        /** Reads `<regex> -> <group>` or `<regex> -> <group> open-source|vendor-public|vendor-private`. */
+        /**
+         * Reads `<regex> -> <group> [open-source|vendor-public|vendor-private]`, or
+         * `package:<package>[,<package>...] -> <group> [...]` for a rule on the packages of a jar's classes.
+         */
         fun parse(key: String, raw: String): GroupRule {
             val parts = raw.split("->", limit = 2).map { it.trim() }
             require(parts.size == 2 && parts[1].isNotEmpty()) {
-                "Invalid rule '$key=$raw'. Expected format: <regex> -> <group> [open-source|vendor-public|vendor-private]"
+                "Invalid rule '$key=$raw'. Expected format: <regex> -> <group> [open-source|vendor-public|vendor-private], " +
+                    "or package:<package>[,<package>...] -> <group> [...]"
             }
             val target = parts[1].split(Regex("\\s+"))
             val origin = target.getOrNull(1)?.lowercase()?.let { ORIGIN_ALIASES[it] ?: it }
             require(target.size <= 2 && (origin == null || origin in ORIGINS)) {
                 "Invalid rule '$key=$raw': after the group only open-source (a public open-source library), vendor-public " +
                     "(vendor code published in a public repository) or vendor-private (vendor code that is not published) may follow."
+            }
+            if (parts[0].startsWith(PACKAGE_PREFIX)) {
+                val packages = parts[0].removePrefix(PACKAGE_PREFIX).split(',').map { it.trim().removeSuffix(".*").removeSuffix(".") }
+                    .filter { it.isNotEmpty() }
+                require(packages.isNotEmpty() && packages.all { PACKAGE.matches(it) }) {
+                    "Invalid rule '$key=$raw': after package: give one or more package names, comma separated (package:com.acme.engine -> com.acme)."
+                }
+                return GroupRule(NEVER, target[0], origin, packages)
             }
             return GroupRule(Regex(parts[0]), target[0], origin)
         }
@@ -109,20 +144,17 @@ data class CategoryRule(
  * environment variable, the `property(...)` entries of the settings block ([extra]), `vendor.local.properties`,
  * `vendor.properties`.
  *
- * Deprecated keys that are read are collected in [warnings].
- *
- * @param dslNames the settings block names of the [overrides] keys, for the warnings.
+ * Warnings about unknown keys are collected in [warnings].
  */
 internal class VendorPropertySource(
     private val settings: Settings,
     extra: Map<String, String> = emptyMap(),
-    private val overrides: Map<String, String> = emptyMap(),
-    private val dslNames: Map<String, String> = emptyMap()
+    private val overrides: Map<String, String> = emptyMap()
 ) {
     val rootDir: File = settings.rootDir
     private val fileProps = linkedMapOf<String, String>()
 
-    /** Deprecation warnings of the keys read so far, without repeats. */
+    /** Warnings about the keys, without repeats. */
     val warnings = linkedSetOf<String>()
 
     init {
@@ -148,21 +180,9 @@ internal class VendorPropertySource(
         return fileProps[key]?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    /** [get] of a deprecated key: a value found adds its deprecation warning. */
-    fun deprecated(key: String, envKey: String? = null): String? =
-        get(key, envKey)?.also {
-            val dsl = dslNames[key]
-            warnings += if (dsl != null && key in overrides) {
-                "vendorDistributor.$dsl is deprecated and will be removed in a later version; use ${VendorKeys.find(key)!!.replacedBy} instead."
-            } else VendorKeys.deprecation(key)
-        }
-
     fun requireVersion(): String =
         get("vendor.version", "VENDOR_VERSION")
             ?: error("Missing required 'vendor.version' in vendor.properties, vendor.local.properties, or -Pvendor.version")
-
-    fun defaultGroup(): String =
-        get("vendor.defaultGroup") ?: "lv.brain.vendor"
 
     fun gitExclude(): Boolean = VendorKeys.parseBoolean(get("vendor.gitExclude", "VENDOR_GIT_EXCLUDE"), "vendor.gitExclude", true)
 
@@ -203,20 +223,16 @@ internal class VendorPropertySource(
 /**
  * The effective distributor configuration, available as `vendorDistributor.vendorConfig` in distributor projects.
  *
- * Deprecated keys are read into the fields they replaced, so the tasks see one set of values.
- *
  * @property version `vendor.version`: the version of the distribution and its bundles.
- * @property defaultGroup `vendor.defaultGroup`: base group of the bundles and of jars without coordinates.
- * @property defaultCategory the category of every jar when no category is declared (`core`), or of the deprecated
- *   `vendor.defaultCategory`.
+ * @property group `vendor.group` (required): the group of the bundles (`<group>.bundle`) and of the distribution.
+ * @property jarGroup `vendor.jarGroup` (required): base group of the jars whose group could not be recovered
+ *   (`<jarGroup>.<category>`).
  * @property vendorDir `vendor.dir`: the directory that holds the vendor jars.
  * @property slimJars `vendor.slimJars`: whether `-slim.jar` files are generated.
  * @property groupRules the `vendor.rule.<n>` entries.
  * @property categoryRules the category include patterns, from the DSL first and then from `vendor.category.<name>`.
- * @property defaultCategoryExplicit whether the deprecated `vendor.defaultCategory` was set; it then works as a catch-all
- *   category.
  * @property compilePackages `vendor.compilePackages`: package prefixes of the compile jars; empty means all jars.
- * @property compileVisibility `vendor.compileVisibility`: `public`, `protected` (default), `package` or `private`, the most
+ * @property compileVisibility `vendor.compileVisibility`: `public`, `protected`, `package` (default) or `private`, the most
  *   hidden members of the compile package classes whose signatures put further jars on the compile classpath.
  * @property jvmVersion `vendor.jvmVersion`: the Java version a module declares when its classes need different ones:
  *   `main` (the version most classes need, default), `lowest`, `highest`, `off` or a number.
@@ -225,22 +241,22 @@ internal class VendorPropertySource(
  *   `vendor.identify` is not `off`.
  * @property identifyUrl the repository of `vendor.identify`: `null` for Maven Central's search, an Artifactory URL, or
  *   `settings` until the settings plugin replaces it with the first Artifactory repository of `settings.gradle(.kts)`.
- * @property httpProxy `vendor.http.proxy`: `host:port` of the HTTP proxy for the requests of the distributor tasks.
- * @property httpProxyUser `vendor.http.proxyUser`: the user name for [httpProxy].
  * @property httpTrustCerts `vendor.http.trustCerts`: root certificates (PEM, DER, JKS, PKCS12) trusted in addition to the JDK's.
  * @property identifyUsername `vendor.identify.username`: the user name for [identifyUrl].
  * @property dependencyExcludeClasses the classes and packages of `vendor.dependencies.ignore`.
  * @property dependencyExcludeJars the jar paths of `vendor.dependencies.ignore`.
+ * @property ignoreClasses the classes and packages of `vendor.ignore`: left out of the dependencies, the missing class
+ *   check and the Java version of their jar.
  * @property gitExclude `vendor.gitExclude`: whether local plugin files are kept out of Git.
  * @property patcher `vendor.patcher`: whether the numbered patches are applied before packaging. Defaults to `false`.
  * @property patchesDir `vendor.patchesDir`: the folder with the numbered patch files, `internal-patches` by default.
  * @property patchSourceDir the unpatched vendor folder when [patcher] is on; [vendorDir] is then the patched copy.
  * @property scanExcludes `vendor.exclude`: folders and files of the vendor directory that are never scanned or packaged.
  * @property zipInclude `vendor.zip.include`: files of the vendor directory packaged into the distribution. Defaults to all.
- * @property zipExclude files left out of the distribution ZIP only (the deprecated `vendor.zip.exclude`).
+ * @property zipExclude files left out of the distribution ZIP only (`distributionZip { exclude(...) }`).
  * @property zipMode `vendor.zip`: `full` (default), `slim` or `both`, which distribution ZIPs are built.
  * @property slimZipInclude `vendor.zip.slimInclude`: further files packaged into the slim distribution. Defaults to none.
- * @property slimZipExclude files left out of the slim distribution only (the deprecated `vendor.slimZip.exclude`).
+ * @property slimZipExclude files left out of the slim distribution only (`slimDistributionZip { exclude(...) }`).
  * @property dependencyAdd `vendor.dependencies.add`: dependencies (`from->to` module names) added to the found ones.
  * @property dependencyRemove `vendor.dependencies.remove`: found dependencies (`from->to`) that are dropped.
  * @property strict `vendor.strict`: every check fails the build instead of warning.
@@ -255,32 +271,30 @@ internal class VendorPropertySource(
  * @property signingKeyFile `vendor.signing.key`: the private key file that signs the distribution ZIPs.
  * @property jpmsCheck `warn`, `fail` or `off` for vendor jars that would break on the Java module path.
  * @property mavenCheckUrl `vendor.mavenCheck.url`: the Maven repository `verifyVendorAgainstMaven` compares with.
- * @property mavenCheckFailOn the findings of `verifyVendorAgainstMaven` that fail the build.
+ * @property mavenCheckFailOn the findings of `verifyVendorAgainstMaven` that fail the build: all of them under
+ *   [strict] (unless `maven` is in [checksOff]), else none.
  * @property licensesAllow `vendor.licenses.allow`: licence patterns a jar may have (empty: any that is not denied).
  * @property licensesDeny `vendor.licenses.deny`: licence patterns no jar may have.
  * @property licensesUnknown `warn`, `fail` or `off` for jars without a known licence.
  */
 data class DistributorVendorConfig(
     val version: String,
-    val defaultGroup: String,
-    val defaultCategory: String,
+    val group: String,
     val vendorDir: File,
     val slimJars: Boolean,
     val groupRules: List<GroupRule>,
     val categoryRules: List<CategoryRule>,
-    val defaultCategoryExplicit: Boolean = false,
     val compilePackages: List<String> = emptyList(),
-    val compileVisibility: String = "protected",
+    val compileVisibility: String = "package",
     val jvmVersion: String = "main",
     val jvmVersions: Map<String, String> = emptyMap(),
     val identify: Boolean = false,
     val identifyUrl: String? = null,
     val identifyUsername: String? = null,
-    val httpProxy: String? = null,
-    val httpProxyUser: String? = null,
     val httpTrustCerts: List<File> = emptyList(),
     val dependencyExcludeClasses: List<String> = emptyList(),
     val dependencyExcludeJars: List<String> = emptyList(),
+    val ignoreClasses: List<String> = emptyList(),
     val gitExclude: Boolean = true,
     val patcher: Boolean = false,
     val patchesDir: File? = null,
@@ -307,22 +321,14 @@ data class DistributorVendorConfig(
     val mavenCheckFailOn: List<String> = emptyList(),
     val licensesAllow: List<String> = emptyList(),
     val licensesDeny: List<String> = emptyList(),
-    val licensesUnknown: String = "warn"
+    val licensesUnknown: String = "warn",
+    val jarGroup: String = group
 ) {
     /** Whether `vendor-sdk-<version>-slim.zip` is built. */
     val slimZip: Boolean get() = zipMode != ZIP_FULL
 
     /** Whether `vendor-sdk-<version>.zip` is built. */
     val fullZip: Boolean get() = zipMode != ZIP_SLIM
-
-    /**
-     * The category rules the jars are matched against: [categoryRules], then a catch-all rule for the deprecated
-     * `vendor.defaultCategory`.
-     */
-    fun effectiveCategoryRules(): List<CategoryRule> =
-        if (defaultCategoryExplicit && categoryRules.none { it.category == defaultCategory && it.catchAll }) {
-            categoryRules + CategoryRule(defaultCategory, listOf("**"))
-        } else categoryRules
 
     companion object {
         const val ZIP_FULL = "full"
@@ -342,14 +348,10 @@ data class DistributorVendorConfig(
 
         internal fun compileVisibility(raw: String?, key: String): String {
             val names = listOf("public", "protected", "package", "private")
-            val value = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return "protected"
+            val value = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return "package"
             val normalized = if (value in setOf("package-private", "package-protected", "default")) "package" else value
             require(normalized in names) { "Invalid $key '$raw'. Use public, protected, package or private." }
             return normalized
-        }
-
-        internal fun missingClassesMode(raw: String, key: String): String = raw.trim().lowercase().also {
-            require(it in setOf("warn", "fail", "off")) { "Invalid $key '$raw'. Use warn, fail or off." }
         }
 
         internal fun zipMode(raw: String?, key: String): String {
@@ -395,7 +397,7 @@ data class DistributorVendorConfig(
             return '/' in value || '\\' in value || value.endsWith(".jar", ignoreCase = true)
         }
 
-        /** Reads the configuration; [warn] gets the warnings about unknown and deprecated keys. */
+        /** Reads the configuration; [warn] gets the warnings about unknown keys. */
         fun load(settings: Settings): DistributorVendorConfig = load(settings, emptyMap()) {}
 
         /**
@@ -412,23 +414,19 @@ data class DistributorVendorConfig(
         /**
          * @param extra the `property(...)` entries of the settings block.
          * @param overrides the typed properties of the settings block that were set, as keys and values.
-         * @param dslNames the settings block names of the [overrides] keys.
          */
         internal fun load(
             settings: Settings,
             extra: Map<String, String>,
             overrides: Map<String, String> = emptyMap(),
-            dslNames: Map<String, String> = emptyMap(),
             lenient: Boolean = false,
             warn: (String) -> Unit
         ): DistributorVendorConfig {
             if (!lenient) VendorSample.check(settings, VendorSample.Role.DISTRIBUTOR, extra.keys + overrides.keys)
-            val src = VendorPropertySource(settings, extra, overrides, dslNames)
+            val src = VendorPropertySource(settings, extra, overrides)
             src.checkKeys(KeySide.DISTRIBUTOR)
 
             val vendorDirPath = src.get("vendor.dir", "VENDOR_DIR") ?: "vendor"
-            val explicitDefaultCategory = src.deprecated("vendor.defaultCategory")
-            val defaultCategory = explicitDefaultCategory ?: "core"
             val slimJars = VendorKeys.parseBoolean(src.get("vendor.slimJars"), "vendor.slimJars", false)
 
             val groupRules = src.allFilePropertyKeys()
@@ -455,26 +453,21 @@ data class DistributorVendorConfig(
 
             val strict = src.strict()
             val checksOff = src.checksOff()
-            fun level(name: String, oldKey: String, default: String) = VendorKeys.checkLevel(
-                name, strict, checksOff, src.deprecated(oldKey)?.let { missingClassesMode(it, oldKey) }, default
-            )
+            fun level(name: String) = VendorKeys.checkLevel(name, strict, checksOff, "warn")
 
             val (identify, identifyUrl) = identifyMode(src.get(Keys.IDENTIFY, "VENDOR_IDENTIFY"), Keys.IDENTIFY)
             val (ignoreClasses, ignoreJars) = splitIgnore(DependencyExcludes.parseList(src.get(Keys.DEPENDENCIES_IGNORE)))
-            val zipMode = src.get(Keys.ZIP)?.let { zipMode(it, Keys.ZIP) }
-                ?: src.deprecated("vendor.slimZip")?.let { if (VendorKeys.parseBoolean(it, "vendor.slimZip", false)) ZIP_BOTH else ZIP_FULL }
-                ?: ZIP_FULL
+            val zipMode = zipMode(src.get(Keys.ZIP), Keys.ZIP)
             val pomCheck = src.get(Keys.POM_CHECK)?.let { pomCheckMode(it, Keys.POM_CHECK) } ?: "off"
 
             val config = DistributorVendorConfig(
                 version = if (lenient) src.get("vendor.version", "VENDOR_VERSION").orEmpty() else src.requireVersion(),
-                defaultGroup = src.defaultGroup(),
-                defaultCategory = defaultCategory,
+                group = src.get(Keys.GROUP)?.trim().orEmpty(),
+                jarGroup = src.get(Keys.JAR_GROUP)?.trim().orEmpty(),
                 vendorDir = src.resolvePath(vendorDirPath),
                 slimJars = slimJars,
                 groupRules = groupRules,
                 categoryRules = categoryRules,
-                defaultCategoryExplicit = explicitDefaultCategory != null,
                 compilePackages = CompilePackages.parse(src.get("vendor.compilePackages")),
                 compileVisibility = compileVisibility(src.get(Keys.COMPILE_VISIBILITY), Keys.COMPILE_VISIBILITY),
                 jvmVersion = lv.brain.gradle.distributor.JvmVersionPolicy.normalize(src.get(Keys.JVM_VERSION), Keys.JVM_VERSION),
@@ -485,28 +478,23 @@ data class DistributorVendorConfig(
                 identify = identify,
                 identifyUrl = identifyUrl,
                 identifyUsername = src.get("vendor.identify.username", "VENDOR_IDENTIFY_USERNAME"),
-                httpProxy = src.get("vendor.http.proxy", "VENDOR_HTTP_PROXY")?.also { VendorHttp.proxyAddress(it) },
-                httpProxyUser = src.get("vendor.http.proxyUser", "VENDOR_HTTP_PROXY_USER"),
                 httpTrustCerts = DependencyExcludes.parseList(src.get("vendor.http.trustCerts", "VENDOR_HTTP_TRUST_CERTS")).map { src.resolvePath(it) },
-                dependencyExcludeClasses = (ignoreClasses + DependencyExcludes.parseClasses(src.deprecated("vendor.dependencyExcludeClasses"))).distinct(),
-                dependencyExcludeJars = (ignoreJars + DependencyExcludes.parseJars(src.deprecated("vendor.dependencyExcludeJars"))).distinct(),
+                dependencyExcludeClasses = ignoreClasses.distinct(),
+                ignoreClasses = DependencyExcludes.parseClasses(src.get(Keys.IGNORE)),
+                dependencyExcludeJars = ignoreJars.distinct(),
                 gitExclude = src.gitExclude(),
                 patcher = VendorKeys.parseBoolean(src.get("vendor.patcher"), "vendor.patcher", false),
                 patchesDir = src.resolvePath(src.get("vendor.patchesDir") ?: "internal-patches"),
-                scanExcludes = (ScanExcludes.parse(src.get(Keys.EXCLUDE)) + ScanExcludes.parse(src.deprecated("vendor.scanExcludes"))).distinct(),
+                scanExcludes = ScanExcludes.parse(src.get(Keys.EXCLUDE)).distinct(),
                 zipInclude = src.get("vendor.zip.include")?.let { DependencyExcludes.parseList(it) } ?: listOf("**"),
-                zipExclude = DependencyExcludes.parseList(src.deprecated("vendor.zip.exclude")),
                 zipMode = zipMode,
-                slimZipInclude = DependencyExcludes.parseList(src.get(Keys.ZIP_SLIM_INCLUDE) ?: src.deprecated("vendor.slimZip.include")),
-                slimZipExclude = DependencyExcludes.parseList(src.deprecated("vendor.slimZip.exclude")),
-                dependencyAdd = DependencyOverrides.parse(src.get(Keys.DEPENDENCIES_ADD) ?: src.deprecated(Keys.DEPENDENCY_ADD), Keys.DEPENDENCIES_ADD),
-                dependencyRemove = DependencyOverrides.parse(
-                    src.get(Keys.DEPENDENCIES_REMOVE) ?: src.deprecated(Keys.DEPENDENCY_REMOVE), Keys.DEPENDENCIES_REMOVE
-                ),
+                slimZipInclude = DependencyExcludes.parseList(src.get(Keys.ZIP_SLIM_INCLUDE)),
+                dependencyAdd = DependencyOverrides.parse(src.get(Keys.DEPENDENCIES_ADD), Keys.DEPENDENCIES_ADD),
+                dependencyRemove = DependencyOverrides.parse(src.get(Keys.DEPENDENCIES_REMOVE), Keys.DEPENDENCIES_REMOVE),
                 strict = strict,
                 checksOff = checksOff,
                 pomCheck = pomLevel(pomCheck, strict, checksOff),
-                missingClasses = level(VendorKeys.CHECK_MISSING_CLASSES, Keys.MISSING_CLASSES, "warn"),
+                missingClasses = level(VendorKeys.CHECK_MISSING_CLASSES),
                 missingClassesScope = (src.get("vendor.missingClasses.scope") ?: "vendor").trim().lowercase().also {
                     require(it in setOf("vendor", "all")) { "Invalid vendor.missingClasses.scope '$it'. Use vendor or all." }
                 },
@@ -514,12 +502,12 @@ data class DistributorVendorConfig(
                 publishUsername = src.get("vendor.publish.username", "VENDOR_PUBLISH_USERNAME"),
                 diffBaseline = src.get("vendor.diff.baseline")?.let { src.resolvePath(it) },
                 signingKeyFile = src.get("vendor.signing.key")?.let { src.resolvePath(it) },
-                jpmsCheck = level(VendorKeys.CHECK_JPMS, Keys.JPMS_CHECK, "warn"),
+                jpmsCheck = level(VendorKeys.CHECK_JPMS),
                 mavenCheckUrl = src.get("vendor.mavenCheck.url", "VENDOR_MAVEN_CHECK_URL") ?: "https://repo.maven.apache.org/maven2",
-                mavenCheckFailOn = mavenFailOn(src.deprecated("vendor.mavenCheck.failOn"), strict, checksOff),
+                mavenCheckFailOn = mavenFailOn(strict, checksOff),
                 licensesAllow = DependencyExcludes.parseList(src.get("vendor.licenses.allow")),
                 licensesDeny = DependencyExcludes.parseList(src.get("vendor.licenses.deny")),
-                licensesUnknown = level(VendorKeys.CHECK_LICENSES, Keys.LICENSES_UNKNOWN, "warn")
+                licensesUnknown = level(VendorKeys.CHECK_LICENSES)
             )
             src.warnings.forEach(warn)
             return config
@@ -532,16 +520,9 @@ data class DistributorVendorConfig(
             else -> mode
         }
 
-        internal fun mavenFailOn(old: String?, strict: Boolean, checksOff: Collection<String>): List<String> {
-            if (old != null) {
-                return DependencyExcludes.parseList(old).map { it.lowercase() }.also { values ->
-                    val unknown = values - setOf("differs", "notfound", "dependencies", "licenses")
-                    require(unknown.isEmpty()) {
-                        "Invalid vendor.mavenCheck.failOn ${unknown.joinToString()}. Use differs, notfound, dependencies and/or licenses."
-                    }
-                }
-            }
-            return when (VendorKeys.checkLevel(VendorKeys.CHECK_MAVEN, strict, checksOff, null, "warn")) {
+        /** The findings of `verifyVendorAgainstMaven` that fail the build: all of them under `vendor.strict`, else none. */
+        internal fun mavenFailOn(strict: Boolean, checksOff: Collection<String>): List<String> {
+            return when (VendorKeys.checkLevel(VendorKeys.CHECK_MAVEN, strict, checksOff, "warn")) {
                 "fail" -> STRICT_MAVEN_FAIL_ON
                 else -> emptyList()
             }
@@ -553,7 +534,6 @@ data class DistributorVendorConfig(
  * The effective consumer configuration, available as `vendor.vendorConfig` in consumer projects.
  *
  * @property version `vendor.version`: the distribution version to use.
- * @property defaultGroup `vendor.defaultGroup`: base group of the bundles.
  * @property distributionUrl `vendor.url`: download URL, `{version}` is replaced with [version].
  * @property allowInsecureProtocol `vendor.allowInsecureProtocol`: allows a plain `http://` URL.
  * @property localZipOverride `vendor.localZip`: a local distribution ZIP used instead of downloading.
@@ -564,14 +544,13 @@ data class DistributorVendorConfig(
  * @property clashIgnore `vendor.clashIgnore`: `group:artifact` patterns the clash check skips.
  * @property gitExclude `vendor.gitExclude`: whether `vendor.local.properties` and `.vendor/` are kept out of Git.
  * @property sha256 `vendor.sha256`: the SHA-256 the distribution ZIP must have, checked before it is unpacked.
- * @property duplicateClasses `vendor.duplicateClasses`: `warn`, `fail` or `off` for classes that a vendor jar shares with
+ * @property duplicateClasses `warn`, `fail` or `off` for classes that a vendor jar shares with
  *   another jar of the runtime classpath.
  * @property signingPublicKey `vendor.signing.publicKey`: the public key whose signature the distribution ZIP must carry.
  * @property name the name from `vendor.distributions`, or `null` for the default distribution.
  */
 data class ConsumerVendorConfig(
     val version: String,
-    val defaultGroup: String,
     val distributionUrl: String?,
     val allowInsecureProtocol: Boolean,
     val localZipOverride: File?,
@@ -601,7 +580,7 @@ data class ConsumerVendorConfig(
          * Every distribution the build uses: the default one (`vendor.version`, `vendor.url`, ...) and each name of
          * `vendor.distributions` (`vendor.<name>.version`, `vendor.<name>.url`, ...).
          *
-         * @param warn gets the warnings about unknown and deprecated keys.
+         * @param warn gets the warnings about unknown keys.
          */
         fun loadAll(settings: Settings, warn: (String) -> Unit = {}): List<ConsumerVendorConfig> {
             VendorSample.check(settings, VendorSample.Role.CONSUMER)
@@ -622,24 +601,17 @@ data class ConsumerVendorConfig(
             }
             val shared = ConsumerVendorConfig(
                 version = "",
-                defaultGroup = src.defaultGroup(),
                 distributionUrl = null,
                 allowInsecureProtocol = false,
                 localZipOverride = null,
                 localVendorDirOverride = null,
-                cacheMode = src.get("vendor.cacheMode", "VENDOR_CACHE_MODE")
-                    ?: src.deprecated("vendor.cache", "VENDOR_CACHE")
-                    ?: "gradle",
+                cacheMode = src.get("vendor.cacheMode", "VENDOR_CACHE_MODE") ?: "gradle",
                 authToken = null,
                 clashCheck = clashCheck,
                 clashIgnore = src.get("vendor.clashIgnore")
                     ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
                 gitExclude = src.gitExclude(),
-                duplicateClasses = VendorKeys.checkLevel(
-                    VendorKeys.CHECK_DUPLICATE_CLASSES, src.strict(), src.checksOff(),
-                    src.deprecated("vendor.duplicateClasses")?.let { DistributorVendorConfig.missingClassesMode(it, "vendor.duplicateClasses") },
-                    "warn"
-                )
+                duplicateClasses = VendorKeys.checkLevel(VendorKeys.CHECK_DUPLICATE_CLASSES, src.strict(), src.checksOff(), "warn")
             )
 
             val result = ArrayList<ConsumerVendorConfig>()
@@ -665,7 +637,6 @@ data class ConsumerVendorConfig(
             return shared.copy(
                 name = name,
                 version = version,
-                defaultGroup = get("defaultGroup") ?: shared.defaultGroup,
                 distributionUrl = distributionUrl,
                 allowInsecureProtocol = allowInsecure,
                 localZipOverride = get("localZip", "LOCAL_ZIP")?.let { src.resolvePath(it) },
@@ -701,12 +672,10 @@ private object Keys {
     const val DEPENDENCIES_ADD = "vendor.dependencies.add"
     const val DEPENDENCIES_REMOVE = "vendor.dependencies.remove"
     const val EXCLUDE = "vendor.exclude"
+    const val IGNORE = "vendor.ignore"
+    const val GROUP = "vendor.group"
+    const val JAR_GROUP = "vendor.jarGroup"
     const val ZIP = "vendor.zip"
     const val ZIP_SLIM_INCLUDE = "vendor.zip.slimInclude"
-    const val DEPENDENCY_ADD = "vendor.dependencyAdd"
-    const val DEPENDENCY_REMOVE = "vendor.dependencyRemove"
     const val POM_CHECK = "vendor.pomCheck"
-    const val MISSING_CLASSES = "vendor.missingClasses"
-    const val JPMS_CHECK = "vendor.jpmsCheck"
-    const val LICENSES_UNKNOWN = "vendor.licenses.unknown"
 }

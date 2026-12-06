@@ -70,13 +70,21 @@ internal object VendorSample {
             # ivy/ folder are always skipped.
             vendor.dir=vendor
 
-            # Optional: categories. Each category becomes one bundle that consumers add with vendor.bundle("<name>").
-            # The value lists folders below vendor.dir or Ant-style patterns, comma separated. A jar goes into the first
-            # category that matches it; jars that match none are left out with a warning; a
-            # catch-all category such as vendor.category.misc=** collects them, after all other categories.
-            # Without any category line, every jar goes into one bundle named "core".
+            # Required: the group of the bundles. Consumers add a category with vendor.bundle("<name>"), which is
+            # <vendor.group>.bundle:<name>:<vendor.version>. Use your own reverse domain.
+            vendor.group=com.example.vendor
+
+            # Required: the group of the jars whose group is not found in the jar (no pom.properties, no Maven search
+            # hit, no vendor.rule). They are published as <vendor.jarGroup>.<category>.
+            vendor.jarGroup=com.example.vendor.lib
+
+            # Required: at least one category. Each category becomes one bundle that consumers add with
+            # vendor.bundle("<name>"). The value lists folders below vendor.dir or Ant-style patterns, comma separated.
+            # A jar goes into the first category that matches it; jars that match none are not scanned and are left out
+            # with a warning; a catch-all category such as the one below collects them, after all other categories.
             #vendor.category.client=client
             #vendor.category.server=server
+            vendor.category.core=**
 
             # Tip: ./gradlew initVendorDistributor looks at the jars of vendor.dir and writes suggested categories, group
             # rules and compile packages to build/vendor/vendor.properties.suggested. It runs even while this is the sample.

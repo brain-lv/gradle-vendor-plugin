@@ -1,0 +1,86 @@
+name: Release
+
+# A pull request into main that sets a version in build.gradle.kts with no tag yet
+# releases that version when it is merged: the plugins go to the Gradle Plugin Portal,
+# then a GitHub release v<version> is made from the pull request's title and body.
+# While the pull request is open the check job says whether merging it will release.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action != 'closed' }}
+
+jobs:
+  check:
+    if: github.event.action != 'closed' || github.event.pull_request.merged
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Decide whether this pull request releases
+        id: version
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') }}
+        run: |
+          VERSION=$(grep -E '^version\s*=' build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          RELEASE=true
+          if [ "$SKIP" = "true" ]; then
+            echo "::notice::The label no-release is set: merging will not release $VERSION."
+            RELEASE=false
+          elif [[ "$VERSION" == *-SNAPSHOT ]]; then
+            echo "::notice::$VERSION is a snapshot: merging will not release it."
+            RELEASE=false
+          elif git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::notice::v$VERSION is already released: merging will not release. Change the version in build.gradle.kts to release."
+            RELEASE=false
+          elif [ -z "$(printf '%s' "$PR_BODY" | tr -d '[:space:]')" ]; then
+            echo "::error::Merging releases $VERSION, and the pull request body becomes its release notes: write them in the description."
+            exit 1
+          else
+            echo "::notice::Merging this pull request releases $VERSION."
+          fi
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: check
+    if: github.event.pull_request.merged && needs.check.outputs.release == 'true'
+    uses: ./.github/workflows/publish.yml
+    with:
+      ref: ${{ github.event.pull_request.merge_commit_sha }}
+      version: ${{ needs.check.outputs.version }}
+    secrets: inherit
+
+  github-release:
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ github.event.pull_request.merge_commit_sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          printf '%s\n\n---\nReleased from %s\n' "$PR_BODY" "$PR_URL" > notes.md
+          gh release create "v$VERSION" --target "$TARGET" --title "$PR_TITLE" --notes-file notes.md --latest

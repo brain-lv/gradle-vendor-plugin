@@ -73,6 +73,9 @@ rootProject.name = "vendor-sdk"
 ```properties
 # vendor.properties
 vendor.version=2026.1.0
+vendor.group=com.acme.sdk              # consumers add vendor.bundle("core"): com.acme.sdk.bundle:core
+vendor.jarGroup=com.acme.sdk.lib       # jars whose group is found nowhere: com.acme.sdk.lib.core:<name>
+vendor.category.core=**                # at least one category; ** takes every jar
 ```
 
 ```
@@ -129,11 +132,12 @@ Every value in the sample is explained in a comment above it. Until you have adj
 
 | Setting | Why |
 | ----- | ----- |
-| `./gradlew initVendorDistributor` | Looks at the JARs and suggests the categories, group rules and compile packages below (`build/vendor/vendor.properties.suggested`). |
-| `vendor.category.<name>=<folders>` | One bundle per part of the SDK (`client`, `server`), so consumers take only what they need. |
+| `./gradlew initVendorDistributor` | Looks at the JARs and suggests the groups, categories, group rules and compile packages below (`build/vendor/vendor.properties.suggested`). |
+| `vendor.group=<your group>` and `vendor.jarGroup=<group>` (required) | The coordinates of your bundles (`<group>.bundle:<category>`) and of the JARs whose group is found nowhere (`<jarGroup>.<category>`). |
+| `vendor.category.<name>=<folders>` (at least one) | One bundle per part of the SDK (`client`, `server`), so consumers take only what they need. `vendor.category.core=**` puts every JAR into one bundle. |
 | `vendor.rule.<n>=<file name regex> -> <group> <origin>` | Real coordinates for JARs without Maven metadata, marked `open-source`, `vendor-public` or `vendor-private`. |
-| `vendor.compilePackages=<vendor packages>` | Only the vendor's own API, and the JARs its public and protected signatures need, are on the compile classpath; everything else stays runtime only. `vendor.compileVisibility` changes which members count. |
-| `vendor.identify=central` | JARs without Maven metadata get their real coordinates from Maven Central (by SHA-1, then file name) instead of their manifest; `vendor.http.proxy` and `vendor.http.trustCerts` for a company proxy. |
+| `vendor.compilePackages=<vendor packages>` | Only the vendor's own API, and the JARs its public, protected and package-private signatures need, are on the compile classpath; everything else stays runtime only. `vendor.compileVisibility` changes which members count. |
+| `vendor.identify=central` | JARs without Maven metadata get their real coordinates from Maven Central (by SHA-1, then file name) instead of their manifest; behind a company proxy, Gradle's `systemProp.https.proxyHost`/`proxyPort` and `vendor.http.trustCerts` (see [Behind a company proxy](docs/distributor.md#behind-a-company-proxy)). |
 | `org.gradle.caching=true` in `gradle.properties` | CI agents and teammates take the results from the build cache. |
 | `vendor.strict=true` in CI | Every check fails instead of warning: a JAR the vendor forgot to ship fails the build instead of the installation. |
 | `vendor.licenses.deny=GPL-*, AGPL-*` | JARs with a licence your company may not ship fail the build. |

@@ -16,9 +16,11 @@ vendor.compilePackages?`).
 | Property | DSL (`vendorDistributor { }`) | Env variable | Default | Description |
 | ----- | ----- | ----- | ----- | ----- |
 | `vendor.version` | — | `VENDOR_VERSION` | *(required)* | Release version of the SDK and bundles. |
+| `vendor.group` | `group` | — | *(required)* | Group of the bundles (`<group>.bundle:<category>:<version>`, what consumers depend on through `vendor.bundle(...)`) and of the distribution itself. Consumers read it from the distribution. Use your own reverse domain (`com.acme.sdk`). |
+| `vendor.jarGroup` | `jarGroup` | — | *(required)* | Base group of the JARs whose group could not be recovered (no pom, rule, search hit or group in the manifest): they become `<jarGroup>.<category>:<name>:<version>`, and the Maven check never looks them up. |
 | `vendor.dir` | `vendorDir` | `VENDOR_DIR` | `vendor` | Directory containing the vendor JARs to scan. |
-| `vendor.category.<name>` | `category("<name>") { include(...) }` | — | — | Comma-separated Ant-style patterns (relative to `vendor.dir`) assigning jars to a category; same rules as `include(...)`. A jar goes to the first category that matches it; a catch-all category (`**`, such as `vendor.category.misc=**`) only takes the jars no other category matches. Without any category every jar goes to `core`; with categories, jars that match none are left out with a warning. |
-| `vendor.rule.<n>` | — | — | — | Regex rule `<regex> -> <group> [open-source\|vendor-public\|vendor-private]` for JARs without Maven metadata; it wins over the manifest. Rules are tried in the alphabetical order of their keys (`vendor.rule.10` comes before `vendor.rule.2`). See [How a jar's `group:artifact:version` is chosen](distributor.md#how-a-jars-groupartifactversion-is-chosen). |
+| `vendor.category.<name>` | `category("<name>") { include(...) }` | — | — | Comma-separated Ant-style patterns (relative to `vendor.dir`) assigning jars to a category; same rules as `include(...)`. A jar goes to the first category that matches it; a catch-all category (`**`, such as `vendor.category.misc=**`) only takes the jars no other category matches. At least one category is required (`vendor.category.core=**` puts every jar into one bundle); jars that match none are not scanned and are left out with a warning. |
+| `vendor.rule.<n>` | — | — | — | Regex rule `<regex> -> <group> [open-source\|vendor-public\|vendor-private]` for JARs without Maven metadata, on the file name; or `package:<package>[,<package>...] -> <group> [...]` for the JARs with classes in those packages (or below); it wins over the manifest. Rules are tried in the alphabetical order of their keys (`vendor.rule.10` comes before `vendor.rule.2`). See [How a jar's `group:artifact:version` is chosen](distributor.md#how-a-jars-groupartifactversion-is-chosen). |
 | `vendor.compilePackages` | `compilePackages` | — | *(not set)* | Package prefixes (comma separated, `com.vendor`) whose jars are compiled against. Every other jar is runtime only, except jars that the public API of a compile jar needs. Not set: all jars are on the compile classpath. |
 | `vendor.identify` | `identify` | `VENDOR_IDENTIFY` | `off` | `off`, `central` (Maven Central's search), `settings` (the first Artifactory repository of `settings.gradle(.kts)`, with its credentials) or the URL of an Artifactory (`https://acme.jfrog.io/artifactory`, or a repository URL below it). `identifyVendorJars` then looks up the jars without Maven metadata by SHA-1, then by file name, and `resolveVendorModules` uses the coordinates it finds. `true` means `central`. See [Identifying jars in a repository](distributor.md#identifying-jars-in-a-repository-vendoridentify). |
 
@@ -28,17 +30,17 @@ vendor.compilePackages?`).
 
 | Property | DSL | Env variable | Default | Description |
 | ----- | ----- | ----- | ----- | ----- |
-| `vendor.compileVisibility` | `compileVisibility` | — | `protected` | `public`, `protected`, `package` (or `package-private`) or `private`: how hidden a member of a compile package class may be and still put the jars its signature uses on the compile classpath. See [Which jars the API needs](distributor.md#which-jars-the-api-needs-vendorcompilevisibility). |
+| `vendor.compileVisibility` | `compileVisibility` | — | `package` | `public`, `protected`, `package` (or `package-private`) or `private`: how hidden a member of a compile package class may be and still put the jars its signature uses on the compile classpath. See [Which jars the API needs](distributor.md#which-jars-the-api-needs-vendorcompilevisibility). |
 | `vendor.slimJars` | `slimJars` | — | `false` | When `true`, creates API-only `-slim.jar` files for compilation. See [API-only jars](distributor.md#api-only-jars-vendorslimjars). |
 | `vendor.jvmVersion` | `jvmVersion` | — | `main` | The Java version (`org.gradle.jvm.version`) a module declares when its classes need different ones: `main` (most classes), `lowest`, `highest`, `off` or a number. See [Java version](delivery-checks.md). |
 | `vendor.jvmVersion.<module>` | `jvmVersions` | — | — | The same for one module, by its module name. |
-| `vendor.defaultGroup` | — | — | `lv.brain.vendor` | Default Maven/Ivy group for bundles and unmatched JARs. |
 
 ### Advanced: dependency fixes
 
 | Property | DSL | Default | Description |
 | ----- | ----- | ----- | ----- |
 | `vendor.dependencies.ignore` | `dependencies { ignore(...) }` | *(not set)* | Classes, packages and jars (comma separated) that the check for dependencies between the jars does not see. An entry with `/` or ending in `.jar` is a jar, as a prefix of the path below `vendor.dir` (`client/lib/legacy-`) or an Ant-style pattern; it is still packaged. Any other entry is a class or package (`com.vendor.legacy`, `com.vendor.Old*`): it creates no dependency, and no dependency on its jar. |
+| `vendor.ignore` | `ignore` | *(not set)* | Classes and packages (comma separated: `com.vendor.ffm`, `com.vendor.Old*`) that are not seen at all: they create no dependency and no dependency on their jar, the missing class check skips them, and they do not count for the Java version of their jar (`javaVersion`, `classJavaVersions`). They are still packaged. Use it for optional parts, such as classes for a newer Java that are only loaded when it runs. |
 | `vendor.dependencies.add` | `dependencies { add(...) }` | *(not set)* | Dependencies added by hand, comma separated `from->to` module names. See [Fixing dependencies by hand](distributor.md#fixing-dependencies-by-hand). |
 | `vendor.dependencies.remove` | `dependencies { remove(...) }` | *(not set)* | Found dependencies that are dropped, comma separated `from->to` module names. |
 | `vendor.pomCheck` | `pomCheck` | `off` | `warn` also reads the code of jars with a `pom.xml` and warns about vendor jars it uses that the `pom.xml` does not list; `add` adds those dependencies too. `true`/`false` mean `warn`/`off`. |
@@ -80,35 +82,15 @@ vendor.compilePackages?`).
 ### Advanced: network
 
 These apply to the requests the distributor tasks make themselves: `identifyVendorJars`, `verifyVendorAgainstMaven`,
-`publishVendorMavenRepository`.
+`publishVendorMavenRepository`. The proxy is Gradle's own (`systemProp.https.proxyHost`, `proxyPort`, `proxyUser`, `proxyPassword` and
+`systemProp.http.nonProxyHosts` in `gradle.properties`); see [Behind a company proxy](distributor.md#behind-a-company-proxy).
 
 | Property | Env variable | Default | Description |
 | ----- | ----- | ----- | ----- |
 | `vendor.identify.username` | `VENDOR_IDENTIFY_USERNAME` | with `settings`: the user of that repository | User name for the search of `vendor.identify`. A password without a user name is sent as a Bearer token (an Artifactory access token). |
 | `vendor.identify.password` | `VENDOR_IDENTIFY_PASSWORD` | with `settings`: the password of that repository | Its password: only `-P` or the environment variable. |
-| `vendor.http.proxy` | `VENDOR_HTTP_PROXY` | the JVM proxy settings (`systemProp.https.proxyHost` / `proxyPort` in `gradle.properties`) | `host:port` of the HTTP proxy. |
-| `vendor.http.proxyUser` | `VENDOR_HTTP_PROXY_USER` | `systemProp.https.proxyUser` | Proxy user. |
-| `vendor.http.proxyPassword` | `VENDOR_HTTP_PROXY_PASSWORD` | `systemProp.https.proxyPassword` | Proxy password: only `-P` or the environment variable. |
 | `vendor.http.trustCerts` | `VENDOR_HTTP_TRUST_CERTS` | — | Root certificates trusted in addition to the JDK's, comma separated: PEM files (one or several certificates), DER files, or `.jks` / `.p12` / `.pfx` trust stores. For a company proxy that inspects TLS. |
 | `vendor.http.trustStorePassword` | `VENDOR_HTTP_TRUST_STORE_PASSWORD` | — | Password of the trust stores of `vendor.http.trustCerts`: only `-P` or the environment variable. |
-
-### Deprecated keys
-
-They still work and print a warning that names the replacement. They will be removed in a later major version.
-
-| Deprecated key (DSL) | Use instead |
-| ----- | ----- |
-| `vendor.defaultCategory` (`defaultCategory`) | A catch-all category: `vendor.category.<name>=**`. |
-| `vendor.dependencyExcludeClasses` (`dependencyExcludeClasses`), `vendor.dependencyExcludeJars` (`dependencyExcludeJars`) | `vendor.dependencies.ignore` (`dependencies { ignore(...) }`). |
-| `vendor.dependencyAdd` (`dependencyAdd`), `vendor.dependencyRemove` (`dependencyRemove`) | `vendor.dependencies.add`, `vendor.dependencies.remove`. |
-| `vendor.scanExcludes` (`scanExcludes`) | `vendor.exclude`. |
-| `vendor.zip.exclude`, `vendor.slimZip.exclude` | `vendor.exclude` (they keep leaving files out of one ZIP only). |
-| `vendor.slimZip` (`slimZip`) | `vendor.zip=both`. |
-| `vendor.slimZip.include` | `vendor.zip.slimInclude`. |
-| `vendor.missingClasses` (`missingClasses`), `vendor.jpmsCheck` (`jpmsCheck`), `vendor.licenses.unknown` | `vendor.strict` and `vendor.checks.off`. A deprecated key that is set still decides its own check. |
-| `vendor.mavenCheck.failOn` | `vendor.strict` and `vendor.checks.off` (`notfound` is not part of `vendor.strict`; this key still sets it). |
-| `vendor.cache` (consumer) | `vendor.cacheMode`. |
-| `vendor.duplicateClasses` (consumer) | `vendor.strict` and `vendor.checks.off=duplicateClasses`. |
 
 ## The settings block (`vendorDistributor { }`)
 
@@ -120,6 +102,8 @@ vendorDistributor {
     compilePackages.add("com.vendor")                    // typed: wins over every other source
     category("client") { include("client/lib") }
     dependencies { ignore("com.vendor.shaded"); add("app-core->commons-lite") }
+    rules { packages("com.acme.engine", "com.acme", "vendor-private") }  // vendor.rule.<n>, in order, before the file's
+    ignore.add("com.vendor.ffm")                         // not seen by any check, nor the Java version
     property("vendor.publish.url", "https://repo.acme.com/vendor")  // any key, as vendor.properties writes it
 }
 ```
@@ -134,7 +118,6 @@ Categories of `category(...)` come before those of the files.
 | Property | Env variable | Default | Description |
 | ----- | ----- | ----- | ----- |
 | `vendor.version` | `VENDOR_VERSION` | *(required)* | Version of the vendor SDK to download/resolve. |
-| `vendor.defaultGroup` | — | `lv.brain.vendor` | Group prefix used by `vendor.bundle(...)`. |
 | `vendor.url` | `VENDOR_URL` | — | Download URL template (supports `{version}` placeholder). |
 | `vendor.authToken` | `VENDOR_AUTH_TOKEN` | — | Optional HTTP Basic auth token for private artifact servers. |
 | `vendor.allowInsecureProtocol` | — | Auto (`true` for `http://`) | Allows plain HTTP URLs in Gradle 8+. |
@@ -158,7 +141,7 @@ key; a distributor key fails the build.
 
 | Call | Result |
 | ----- | ----- |
-| `vendor.bundle("client")` | `<vendor.defaultGroup>.bundle:client:<vendor.version>`: every module of the category (its compile jars on the compile classpath, all of them at runtime). |
+| `vendor.bundle("client")` | `<vendor.group>.bundle:client:<vendor.version>` (the `vendor.group` of the distributor, read from the distribution): every module of the category (its compile jars on the compile classpath, all of them at runtime). |
 | `vendor.module(name = "x")`, `vendor.module(group = "g", name = "x")` | The exact coordinates the distribution publishes the module under. Unknown, ambiguous (several groups or versions) and bundle names fail with an explanation. |
 | `vendor.from("acme")` | A named distribution of `vendor.distributions`, with the same `bundle`, `module`, `file` and `files`. |
 | `vendor.files("conf")` | A file tree of that folder of the unpacked distribution, for `Copy`, `Zip` or `distributions { }`. |
@@ -169,8 +152,8 @@ key; a distributor key fails the build.
 | Task | Where | Output |
 | ----- | ----- | ----- |
 | `initVendorDistributor` | distributor, root project; runs even while `vendor.properties` is the generated sample | `build/vendor/vendor.properties.suggested` |
-| `identifyVendorJars` | distributor, root project; run by `resolveVendorModules` unless `vendor.identify=off` (`--refresh` asks again for every jar); jars a `vendor.rule.<n>` matches are not looked up | `build/vendor/jar-identities.properties`, and the machine cache `~/.gradle/caches/vendor-identify/` |
-| `resolveVendorModules` | distributor, root project | `build/vendor/module-dependencies.json` |
+| `identifyVendorJars` | distributor, root project; writes `build/vendor/logs/identify.log`; run by `resolveVendorModules` unless `vendor.identify=off` (`--refresh` asks again for every jar); jars a `vendor.rule.<n>` matches are not looked up | `build/vendor/jar-identities.properties`, and the machine cache `~/.gradle/caches/vendor-identify/` |
+| `resolveVendorModules` | distributor, root project | `build/vendor/module-dependencies.json`, and the detail logs `build/vendor/logs/jars.log`, `identity.log`, `dependencies.log`, `dependency-map.log`, `checks.log` |
 | `generateVendorIvyRepo` | distributor, root project | `<vendor.dir>/ivy/` |
 | `packageVendorDistribution` | distributor, root project; skipped with `vendor.zip=slim` | `build/distributions/vendor-sdk-<vendor.version>.zip` |
 | `packageVendorSlimDistribution` | distributor, root project, with `vendor.zip=slim` or `both`; run by `packageVendorDistribution` | `build/distributions/vendor-sdk-<vendor.version>-slim.zip` |
@@ -192,7 +175,7 @@ key; a distributor key fails the build.
 
 ## `module-dependencies.json`
 
-`resolveVendorModules` writes a report to `build/vendor/module-dependencies.json` (it is also included in the ZIP). Use it when troubleshooting: it lists every selected module with its coordinates, category, whether it is a compile jar (and why: `compileReason`; the `compileVisibility` used is at the top), where its coordinates come from (`identity`: `pom.properties`, `pom.xml`, `repository-sha1`, `rule`, `repository-name`, `manifest` or `file-name`), the Gradle plugin ids it defines, and its dependencies, its SHA-256, Java version and licenses, together with the classes found in several jars (`sharedClasses`), the classes no jar has (`missingClasses`), the findings of the pom check (`pomCheck`), the excluded jars, the dependencies left out as redundant, and the circular dependencies that were broken.
+`resolveVendorModules` writes a report to `build/vendor/module-dependencies.json` (it is also included in the ZIP). Use it when troubleshooting: it lists every selected module with its coordinates, category, whether it is a compile jar (and why: `compileReason`; the `compileVisibility` used is at the top), where its coordinates come from (`identity`: `pom.properties`, `pom.xml`, `repository-sha1`, `rule`, `repository-name`, `manifest`, `manifest-guessed` (name and version from the manifest, group guessed from the module name or packages) or `file-name`), the Gradle plugin ids it defines, and its dependencies, its SHA-256, Java version and licenses, together with the classes found in several jars (`sharedClasses`), the classes no jar has (`missingClasses`), the findings of the pom check (`pomCheck`), the excluded jars, the dependencies left out as redundant, and the circular dependencies that were broken.
 
 ## Errors and what they mean
 
@@ -226,13 +209,14 @@ key; a distributor key fails the build.
 | `Vendor licence policy: <n> jar(s) have a licence that ... do not accept` | Remove the jars, accept the licence in `vendor.licenses.allow`, or mark the vendor's own code `vendor-private`. See [Licence policy](delivery-checks.md#licence-policy). |
 | `Vendor identify: <n> jar(s) were recognised by a search for their SHA-1` | A warning with `vendor.rule.<n>` lines; add them to `vendor.properties` so these jars are named by their file name, without a search. |
 | `Vendor licence policy: <n> jar(s) declare no licence` | A warning; run `verifyVendorAgainstMaven` to read their published licences, or add `licenses` to `vendor.checks.off`. |
-| `Vendor Maven check failed (vendor.strict)` | A finding that fails the build under `vendor.strict` (or the deprecated `vendor.mavenCheck.failOn`); the report names the jars. |
+| `Vendor Maven check failed (vendor.strict)` | A finding that fails the build under `vendor.strict`; the report names the jars. |
 | `Vendor pom check: ...` | A `pom.xml` misses a dependency the code uses (a warning, an error under `vendor.strict`). Add it with `vendor.dependencies.add` if it is needed, or set `vendor.pomCheck=add`. |
 | `The Gradle plugin id '...' is defined by two vendor jars` | Keep only one of the jars, or leave one out with `vendor.exclude`. |
 | `Invalid properties for distributor/consumer in vendor.properties` | A key of the other plugin is in the file, see "Consumer properties" and "Distributor properties". |
 | `Vendor groups of <n> jar(s): ...` | Information: where the groups came from; `--info` adds a `Vendor group: <jar> -> <coordinates> (<how>)` line per jar. |
 | `Unknown key vendor.... in vendor.properties, did you mean ...?` | A warning: a typo, or a key of an older or newer plugin version. The key is ignored. |
-| `vendor.... is deprecated and will be removed in a later version; use ... instead.` | A warning: the key still works; see [Deprecated keys](#deprecated-keys). |
+| `Vendor distributor: vendor.group, vendor.jarGroup, a category (vendor.category.<name>) must be set` | Set the ones it names, in `vendor.properties` or in `vendorDistributor { }`; the message shows both. `./gradlew initVendorDistributor` suggests values. |
+| `The vendor distribution ... has no bundles (no ivy/<group>.bundle folder)` | Its distributor put no jar into a category. Check its categories, rebuild and publish it again. |
 | `Vendor: <n> jar(s) match no category and are left out of the distribution` | A warning: add an include for them, a catch-all category (`vendor.category.misc=**`), or leave the folders out with `vendor.exclude`. |
 | `The settings script calls include(...) with vendor file pattern(s) outside a category` | Move the pattern into `category("<name>") { include(...) }`. |
 | `vendor.module(): no module ...` / `vendor.module(): '<name>' exists in several groups` | Check the name against the listed modules, or pass the group. |

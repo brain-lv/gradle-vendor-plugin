@@ -15,6 +15,7 @@ import lv.brain.gradle.core.DependencyOverrides
 import lv.brain.gradle.core.DistributorVendorConfig
 import lv.brain.gradle.core.GitExcludeSource
 import lv.brain.gradle.core.GradleSupport
+import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.core.PathPatterns
 import lv.brain.gradle.core.VendorHttpSettings
 import lv.brain.gradle.core.VendorRepositoryLayout.addVendorIvyRepository
@@ -51,7 +52,7 @@ open class CategorySpec(val name: String) {
      *
      * A pattern that names a directory (`client/lib` or `client/lib/`) selects every jar below it, and a leading
      * `<vendor dir name>/` is accepted. A jar belongs to the first category whose pattern matches it; only jars matched
-     * by some category are packaged, unless [VendorDistributorSettingsExtension.defaultCategory] is set.
+     * by some category are packaged; `include("**")` makes a category that takes every jar the others leave.
      *
      * ```kotlin
      * category("client") { include("client/lib", "shared/client-api.jar") }
@@ -124,6 +125,57 @@ open class DependencyFixesSpec {
 }
 
 /**
+ * The group rules of `vendorDistributor { rules { ... } }`: they give jars without Maven metadata their group, like
+ * `vendor.rule.<n>` lines, and are tried in the order they are written, before the `vendor.rule.<n>` lines.
+ *
+ * ```kotlin
+ * rules {
+ *     file("""^(spring-[a-z-]+)-(\d.*)\.jar$""", "org.springframework", "open-source")
+ *     packages(listOf("com.acme.engine", "com.acme.util"), "com.acme", "vendor-private")
+ *     packages("org.example", "org.example")
+ * }
+ * ```
+ *
+ * The origin is optional: `open-source`, `vendor-public` or `vendor-private` (see `vendor.rule.<n>`).
+ */
+open class GroupRulesSpec {
+    internal val rules = mutableListOf<GroupRule>()
+
+    /**
+     * A rule on the file name: group 1 of [regex] is the name, group 2 (optional) the version.
+     *
+     * @param regex matched against the whole file name, such as `^(spring-[a-z-]+)-(\d.*)\.jar$`.
+     */
+    @JvmOverloads
+    fun file(regex: String, group: String, origin: String? = null) {
+        rules += parse("file(\"$regex\", ...)", "$regex -> ${target(group, origin)}")
+    }
+
+    /**
+     * A rule on the packages of the classes: it takes every jar with a class in one of [packages] or below them. The
+     * name and version come from the file name.
+     */
+    @JvmOverloads
+    fun packages(packages: List<String>, group: String, origin: String? = null) {
+        rules += parse("packages(${packages.joinToString()}, ...)", "${GroupRule.PACKAGE_PREFIX}${packages.joinToString(",")} -> ${target(group, origin)}")
+    }
+
+    /** [packages] for one package. */
+    @JvmOverloads
+    fun packages(pkg: String, group: String, origin: String? = null) = packages(listOf(pkg), group, origin)
+
+    /** A rule written as a `vendor.rule.<n>` value: `<regex> -> <group> [origin]` or `package:<packages> -> <group> [origin]`. */
+    fun add(rule: String) {
+        rules += parse("add(\"$rule\")", rule)
+    }
+
+    private fun target(group: String, origin: String?) = group.trim() + (origin?.let { " ${it.trim()}" } ?: "")
+
+    private fun parse(where: String, raw: String): GroupRule =
+        runCatching { GroupRule.parse("rules { $where }", raw) }.getOrElse { throw org.gradle.api.GradleException(it.message ?: "Invalid rule $where", it) }
+}
+
+/**
  * The `vendorDistributor { }` block in `settings.gradle(.kts)`, added by the `lv.brain.vendor-distributor` plugin.
  *
  * Every `vendor.*` key can be given here with [property]; the most used ones also have a typed property. A typed
@@ -162,7 +214,7 @@ open class VendorDistributorSettingsExtension @Inject constructor(objects: Objec
     /**
      * How hidden a member of a compile package class may be and still put the jars its signature uses on the compile
      * classpath: `public`, `protected`, `package` (package-private) or `private`. Defaults to `vendor.compileVisibility`,
-     * otherwise `protected` (public and protected members).
+     * otherwise `package` (public, protected and package-private members).
      */
     val compileVisibility: Property<String> = objects.property(String::class.java)
 
@@ -202,6 +254,25 @@ open class VendorDistributorSettingsExtension @Inject constructor(objects: Objec
     val exclude: ListProperty<String> = objects.listProperty(String::class.java)
 
     /**
+     * Classes and packages (`com.vendor.jdk22`, `com.vendor.Old*`) that are not seen: they make no dependency and no
+     * dependency on their jar, the missing class check skips them, and they do not count for the Java version of their
+     * jar. They are still packaged. Defaults to `vendor.ignore`.
+     */
+    val ignore: ListProperty<String> = objects.listProperty(String::class.java)
+
+    /**
+     * Required: the group of the bundles consumers depend on (`<group>.bundle:<category>:<version>`) and of the
+     * distribution. Defaults to `vendor.group`.
+     */
+    val group: Property<String> = objects.property(String::class.java)
+
+    /**
+     * Required: the base group of the jars whose group could not be recovered (no pom, rule, search hit or group in the
+     * manifest); they become `<jarGroup>.<category>:<name>:<version>`. Defaults to `vendor.jarGroup`.
+     */
+    val jarGroup: Property<String> = objects.property(String::class.java)
+
+    /**
      * Which distribution ZIPs are built: `full` (`vendor-sdk-<version>.zip`, the default), `slim`
      * (`vendor-sdk-<version>-slim.zip`, only the jars of a category, the generated `ivy/` folder and the files of
      * [slimDistributionZip]) or `both`. Defaults to `vendor.zip`.
@@ -225,46 +296,11 @@ open class VendorDistributorSettingsExtension @Inject constructor(objects: Objec
     /** The folder with the numbered patch files. Defaults to `vendor.patchesDir`, otherwise `<root>/internal-patches`. */
     val patchesDir: Property<File> = objects.property(File::class.java)
 
-    /** Deprecated: use `dependencies { ignore(...) }`. */
-    @Deprecated("Use dependencies { ignore(...) }")
-    val dependencyExcludeClasses: ListProperty<String> = objects.listProperty(String::class.java)
-
-    /** Deprecated: use `dependencies { ignore(...) }`. */
-    @Deprecated("Use dependencies { ignore(...) }")
-    val dependencyExcludeJars: ListProperty<String> = objects.listProperty(String::class.java)
-
-    /** Deprecated: use a catch-all category, `category("<name>") { include("**") }`. */
-    @Deprecated("Use a catch-all category: category(\"<name>\") { include(\"**\") }")
-    val defaultCategory: Property<String> = objects.property(String::class.java)
-
-    /** Deprecated: use [exclude]. */
-    @Deprecated("Use exclude")
-    val scanExcludes: ListProperty<String> = objects.listProperty(String::class.java)
-
-    /** Deprecated: use `zip.set("both")`. */
-    @Deprecated("Use zip.set(\"both\")")
-    val slimZip: Property<Boolean> = objects.property(Boolean::class.java)
-
-    /** Deprecated: use `dependencies { add(...) }`. */
-    @Deprecated("Use dependencies { add(...) }")
-    val dependencyAdd: ListProperty<String> = objects.listProperty(String::class.java)
-
-    /** Deprecated: use `dependencies { remove(...) }`. */
-    @Deprecated("Use dependencies { remove(...) }")
-    val dependencyRemove: ListProperty<String> = objects.listProperty(String::class.java)
-
-    /** Deprecated: use [strict] and [checksOff]. */
-    @Deprecated("Use strict and checksOff")
-    val missingClasses: Property<String> = objects.property(String::class.java)
-
-    /** Deprecated: use [strict] and [checksOff]. */
-    @Deprecated("Use strict and checksOff")
-    val jpmsCheck: Property<String> = objects.property(String::class.java)
-
     internal val zipContent = ZipContentSpec()
     internal val slimZipContent = ZipContentSpec()
     internal val dependencyFixes = DependencyFixesSpec()
     internal val rules = mutableListOf<CategoryRule>()
+    internal val groupRules = GroupRulesSpec()
     internal val properties = linkedMapOf<String, String>()
     internal var customClassifier: CategoryClassifier? = null
 
@@ -303,6 +339,22 @@ open class VendorDistributorSettingsExtension @Inject constructor(objects: Objec
         val spec = CategorySpec(name)
         configure.execute(spec)
         rules.add(CategoryRule(name, spec.patterns.toList()))
+    }
+
+    /**
+     * Group rules for jars without Maven metadata, tried in the order written and before the `vendor.rule.<n>` lines:
+     *
+     * ```kotlin
+     * rules {
+     *     file("""^(spring-[a-z-]+)-(\d.*)\.jar$""", "org.springframework", "open-source")
+     *     packages(listOf("com.acme.engine", "com.acme.util"), "com.acme", "vendor-private")
+     * }
+     * ```
+     *
+     * @param configure the rules, see [GroupRulesSpec].
+     */
+    fun rules(configure: Action<in GroupRulesSpec>) {
+        configure.execute(groupRules)
     }
 
     /**
@@ -366,7 +418,31 @@ open class VendorDistributorSettingsExtension @Inject constructor(objects: Objec
  * Nothing is scanned or generated during configuration or IDE sync; all work happens when a task runs.
  */
 class VendorDistributorSettingsPlugin : Plugin<Settings> {
-    @Suppress("DEPRECATION")
+    /** Stops the build with an example of both ways to write them when the group, jar group or every category is missing. */
+    private fun requireSettings(config: DistributorVendorConfig, classifier: Boolean) {
+        val missing = listOfNotNull(
+            "vendor.group".takeIf { config.group.isBlank() },
+            "vendor.jarGroup".takeIf { config.jarGroup.isBlank() },
+            "a category (vendor.category.<name>)".takeIf { config.categoryRules.isEmpty() && !classifier }
+        )
+        if (missing.isEmpty()) return
+        throw GradleException(
+            """
+            |Vendor distributor: ${missing.joinToString(", ")} must be set. In vendor.properties:
+            |  vendor.group=com.acme.sdk            # the bundles consumers use: com.acme.sdk.bundle:<category>
+            |  vendor.jarGroup=com.acme.unknown     # jars whose group cannot be found: com.acme.unknown.<category>:<name>
+            |  vendor.category.core=**              # at least one category; ** takes every jar
+            |or in settings.gradle(.kts):
+            |  vendorDistributor {
+            |      group.set("com.acme.sdk")
+            |      jarGroup.set("com.acme.unknown")
+            |      category("core") { include("**") }
+            |  }
+            |./gradlew initVendorDistributor suggests them for your vendor folder (build/vendor/vendor.properties.suggested).
+            """.trimMargin()
+        )
+    }
+
     override fun apply(settings: Settings) {
         GradleSupport.requireSupported("lv.brain.vendor-distributor")
         val baseConfig = DistributorVendorConfig.loadFiles(settings)
@@ -388,7 +464,7 @@ class VendorDistributorSettingsPlugin : Plugin<Settings> {
                 names.isNotEmpty() && names.all { it.substringAfterLast(':') == INIT_TASK }
             }
             val loaded = DistributorVendorConfig.load(
-                settings, dslExt.properties, typed.overrides(), typed.dslNames, lenient = initOnly
+                settings, dslExt.properties, typed.overrides(), lenient = initOnly
             ) { logger.warn("Vendor: $it") }
 
             val sourceVendorDir = loaded.vendorDir
@@ -406,9 +482,12 @@ class VendorDistributorSettingsPlugin : Plugin<Settings> {
                 )
             } else null
 
-            val withRules = loaded.copy(categoryRules = dslExt.rules + loaded.categoryRules)
+            val withRules = loaded.copy(
+                categoryRules = dslExt.rules + loaded.categoryRules,
+                groupRules = dslExt.groupRules.rules + loaded.groupRules
+            )
+            if (!initOnly) requireSettings(withRules, dslExt.customClassifier != null)
             val effectiveConfig = withRules.copy(
-                categoryRules = withRules.effectiveCategoryRules(),
                 identifyUrl = if (fromSettings) settingsRepository?.url else loaded.identifyUrl,
                 identifyUsername = loaded.identifyUsername ?: settingsRepository?.username,
                 vendorDir = resolvedVendorDir,
@@ -436,43 +515,31 @@ class VendorDistributorSettingsPlugin : Plugin<Settings> {
  * The typed properties of [VendorDistributorSettingsExtension] and the keys they stand for. Their conventions come from
  * the files; a value that differs from its convention was set in the settings block and wins over every other source.
  */
-@Suppress("DEPRECATION")
 private class TypedProperties(private val ext: VendorDistributorSettingsExtension, private val base: DistributorVendorConfig) {
-    private class Entry(val key: String, val dslName: String, val current: () -> Any?, val convention: Any?, val asValue: (Any?) -> String)
+    private class Entry(val key: String, val current: () -> Any?, val convention: Any?, val asValue: (Any?) -> String)
 
     private val list: (Any?) -> String = { (it as List<*>).joinToString(",") }
     private val text: (Any?) -> String = { it?.toString().orEmpty() }
     private val file: (Any?) -> String = { (it as File).path }
 
     private val entries = listOf(
-        Entry("vendor.slimJars", "slimJars", { ext.slimJars.orNull }, base.slimJars, text),
-        Entry("vendor.dir", "vendorDir", { ext.vendorDir.orNull }, base.vendorDir, file),
-        Entry("vendor.compilePackages", "compilePackages", { ext.compilePackages.orNull }, base.compilePackages, list),
-        Entry("vendor.compileVisibility", "compileVisibility", { ext.compileVisibility.orNull }, base.compileVisibility, text),
-        Entry("vendor.jvmVersion", "jvmVersion", { ext.jvmVersion.orNull }, base.jvmVersion, text),
-        Entry("vendor.identify", "identify", { ext.identify.orNull }, DistributorVendorConfig.identifyValue(base), text),
-        Entry("vendor.strict", "strict", { ext.strict.orNull }, base.strict, text),
-        Entry("vendor.checks.off", "checksOff", { ext.checksOff.orNull }, base.checksOff, list),
-        Entry("vendor.exclude", "exclude", { ext.exclude.orNull }, base.scanExcludes, list),
-        Entry("vendor.zip", "zip", { ext.zip.orNull }, base.zipMode, text),
-        Entry("vendor.pomCheck", "pomCheck", { ext.pomCheck.orNull }, base.pomCheck, text),
-        Entry("vendor.patcher", "patcher", { ext.patcher.orNull }, base.patcher, text),
-        Entry("vendor.patchesDir", "patchesDir", { ext.patchesDir.orNull }, base.patchesDir, file),
-        Entry("vendor.dependencyExcludeClasses", "dependencyExcludeClasses", { ext.dependencyExcludeClasses.orNull }, base.dependencyExcludeClasses, list),
-        Entry("vendor.dependencyExcludeJars", "dependencyExcludeJars", { ext.dependencyExcludeJars.orNull }, base.dependencyExcludeJars, list),
-        Entry(
-            "vendor.defaultCategory", "defaultCategory", { ext.defaultCategory.orNull },
-            base.defaultCategory.takeIf { base.defaultCategoryExplicit }, text
-        ),
-        Entry("vendor.scanExcludes", "scanExcludes", { ext.scanExcludes.orNull }, base.scanExcludes, list),
-        Entry("vendor.slimZip", "slimZip", { ext.slimZip.orNull }, base.slimZip, text),
-        Entry("vendor.dependencyAdd", "dependencyAdd", { ext.dependencyAdd.orNull }, base.dependencyAdd, list),
-        Entry("vendor.dependencyRemove", "dependencyRemove", { ext.dependencyRemove.orNull }, base.dependencyRemove, list),
-        Entry("vendor.missingClasses", "missingClasses", { ext.missingClasses.orNull }, base.missingClasses, text),
-        Entry("vendor.jpmsCheck", "jpmsCheck", { ext.jpmsCheck.orNull }, base.jpmsCheck, text)
+        Entry("vendor.slimJars", { ext.slimJars.orNull }, base.slimJars, text),
+        Entry("vendor.dir", { ext.vendorDir.orNull }, base.vendorDir, file),
+        Entry("vendor.compilePackages", { ext.compilePackages.orNull }, base.compilePackages, list),
+        Entry("vendor.compileVisibility", { ext.compileVisibility.orNull }, base.compileVisibility, text),
+        Entry("vendor.jvmVersion", { ext.jvmVersion.orNull }, base.jvmVersion, text),
+        Entry("vendor.identify", { ext.identify.orNull }, DistributorVendorConfig.identifyValue(base), text),
+        Entry("vendor.strict", { ext.strict.orNull }, base.strict, text),
+        Entry("vendor.checks.off", { ext.checksOff.orNull }, base.checksOff, list),
+        Entry("vendor.exclude", { ext.exclude.orNull }, base.scanExcludes, list),
+        Entry("vendor.ignore", { ext.ignore.orNull }, base.ignoreClasses, list),
+        Entry("vendor.group", { ext.group.orNull }, base.group.ifEmpty { null }, text),
+        Entry("vendor.jarGroup", { ext.jarGroup.orNull }, base.jarGroup.ifEmpty { null }, text),
+        Entry("vendor.zip", { ext.zip.orNull }, base.zipMode, text),
+        Entry("vendor.pomCheck", { ext.pomCheck.orNull }, base.pomCheck, text),
+        Entry("vendor.patcher", { ext.patcher.orNull }, base.patcher, text),
+        Entry("vendor.patchesDir", { ext.patchesDir.orNull }, base.patchesDir, file)
     )
-
-    val dslNames: Map<String, String> = entries.associate { it.key to it.dslName }
 
     @Suppress("UNCHECKED_CAST")
     fun conventions() {
@@ -486,19 +553,13 @@ private class TypedProperties(private val ext: VendorDistributorSettingsExtensio
         ext.strict.convention(base.strict)
         ext.checksOff.convention(base.checksOff)
         ext.exclude.convention(base.scanExcludes)
+        ext.ignore.convention(base.ignoreClasses)
+        ext.group.convention(base.group.ifEmpty { null })
+        ext.jarGroup.convention(base.jarGroup.ifEmpty { null })
         ext.zip.convention(base.zipMode)
         ext.pomCheck.convention(base.pomCheck)
         ext.patcher.convention(base.patcher)
         ext.patchesDir.convention(base.patchesDir)
-        ext.dependencyExcludeClasses.convention(base.dependencyExcludeClasses)
-        ext.dependencyExcludeJars.convention(base.dependencyExcludeJars)
-        if (base.defaultCategoryExplicit) ext.defaultCategory.convention(base.defaultCategory)
-        ext.scanExcludes.convention(base.scanExcludes)
-        ext.slimZip.convention(base.slimZip)
-        ext.dependencyAdd.convention(base.dependencyAdd)
-        ext.dependencyRemove.convention(base.dependencyRemove)
-        ext.missingClasses.convention(base.missingClasses)
-        ext.jpmsCheck.convention(base.jpmsCheck)
     }
 
     /** The keys of the typed properties set in the settings block, with their values as `vendor.properties` writes them. */
@@ -571,21 +632,23 @@ open class VendorDistributorProjectExtension {
     /** The password of the Artifactory repository of `settings.gradle(.kts)` that `identifyVendorJars` searches, or `null`. */
     internal var identifyPassword: String? = null
 
-    /** `true` when jars that match no category include are left out of the distribution: some category is declared. */
-    fun skipsUnclassifiedJars(): Boolean = vendorConfig.categoryRules.isNotEmpty()
+    /**
+     * The categories that limit which jars are read: all of them, as jars outside every category are left out, or none
+     * (read every jar) with a custom classifier, since only it knows the category of a jar.
+     */
+    fun scannedCategories(): List<CategoryRule> =
+        if (customClassifier == null) vendorConfig.categoryRules else emptyList()
 
     /** The categories known from the configuration alone, without reading any jar. */
-    fun declaredCategories(): List<String> =
-        (vendorConfig.categoryRules.map { it.category } +
-            if (skipsUnclassifiedJars()) emptyList() else listOf(vendorConfig.defaultCategory)).distinct()
+    fun declaredCategories(): List<String> = vendorConfig.categoryRules.map { it.category }.distinct()
 
     /**
-     * The dependency notation of a category bundle, `<defaultGroup>.bundle:<category>:<version>`.
+     * The dependency notation of a category bundle, `<group>.bundle:<category>:<version>`.
      *
      * @param category the category name.
      */
     fun bundle(category: String): String =
-        "${vendorConfig.defaultGroup}.bundle:$category:${vendorConfig.version}"
+        "${vendorConfig.group}.bundle:$category:${vendorConfig.version}"
 }
 
 /**
@@ -624,7 +687,8 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             this.vendorDir.set(vendorDir)
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
             groupRules.set(project.provider { ext.vendorConfig.groupRules })
-            defaultGroup.set(project.provider { ext.vendorConfig.defaultGroup })
+            defaultGroup.set(project.provider { ext.vendorConfig.jarGroup.ifBlank { InitVendorDistributorTask.PLACEHOLDER_GROUP } })
+            bundleGroup.set(project.provider { ext.vendorConfig.group.ifBlank { InitVendorDistributorTask.PLACEHOLDER_GROUP } })
             versionString.set(project.provider { ext.vendorConfig.version })
             suggestionFile.set(project.layout.buildDirectory.file("vendor/vendor.properties.suggested"))
         }
@@ -634,6 +698,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             description = "Looks up the vendor jars without Maven metadata by SHA-1 and file name in Artifactory or Maven Central."
             this.vendorDir.set(vendorDir)
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+            scannedCategories.set(project.provider { ext.scannedCategories() })
             groupRules.set(project.provider { ext.vendorConfig.groupRules })
             repositoryUrl.set(project.provider { ext.vendorConfig.identifyUrl ?: IdentifyRepository.MAVEN_CENTRAL_SEARCH })
             username.set(project.provider { ext.vendorConfig.identifyUsername })
@@ -643,6 +708,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
                     .orElse(project.provider { ext.identifyPassword })
             )
             identitiesFile.set(project.layout.buildDirectory.file("vendor/jar-identities.properties"))
+            logDir.set(project.layout.buildDirectory.dir("vendor/logs"))
             cacheDir.set(File(project.gradle.gradleUserHomeDir, "caches/vendor-identify"))
             configureHttp(http, project, ext)
         }
@@ -651,7 +717,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             group = "vendor"
             description = "Selects vendor JARs by the category includes and resolves the dependencies between them."
             this.vendorDir.set(vendorDir)
-            defaultOrg.set(project.provider { ext.vendorConfig.defaultGroup })
+            defaultOrg.set(project.provider { ext.vendorConfig.jarGroup })
             defaultVersion.set(project.provider { ext.vendorConfig.version })
             categoryRules.set(project.provider { ext.vendorConfig.categoryRules })
             groupRules.set(project.provider { ext.vendorConfig.groupRules })
@@ -664,8 +730,10 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
                 ext.vendorConfig.takeIf { it.identify }?.let { it.identifyUrl ?: "Maven Central" }
             })
             dependencyExcludeClasses.set(project.provider { ext.vendorConfig.dependencyExcludeClasses })
+            ignoreClasses.set(project.provider { ext.vendorConfig.ignoreClasses })
             dependencyExcludeJars.set(project.provider { ext.vendorConfig.dependencyExcludeJars })
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+            scannedCategories.set(project.provider { ext.scannedCategories() })
             dependencyAdd.set(project.provider { ext.vendorConfig.dependencyAdd })
             dependencyRemove.set(project.provider { ext.vendorConfig.dependencyRemove })
             pomCheck.set(project.provider { ext.vendorConfig.pomCheck })
@@ -675,9 +743,9 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             licenseDeny.set(project.provider { ext.vendorConfig.licensesDeny })
             licenseUnknown.set(project.provider { ext.vendorConfig.licensesUnknown })
             jpmsCheck.set(project.provider { ext.vendorConfig.jpmsCheck })
-            fallbackCategory.set(project.provider { ext.vendorConfig.defaultCategory })
-            skipUnclassified.set(project.provider { ext.skipsUnclassifiedJars() })
+            skipUnclassified.set(true)
             dependencyGraphFile.set(graphFile)
+            logDir.set(project.layout.buildDirectory.dir("vendor/logs"))
 
             ext.customClassifier?.let { custom ->
                 classifier = custom
@@ -693,9 +761,10 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             this.vendorDir.set(vendorDir)
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
             versionString.set(project.provider { ext.vendorConfig.version })
-            bundleGroup.set(project.provider { "${ext.vendorConfig.defaultGroup}.bundle" })
+            bundleGroup.set(project.provider { "${ext.vendorConfig.group}.bundle" })
             slimJars.set(project.provider { ext.vendorConfig.slimJars })
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+            scannedCategories.set(project.provider { ext.scannedCategories() })
             this.ivyDir.set(ivyDir)
         }
 
@@ -704,7 +773,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             description = "Writes a CycloneDX bill of materials of the vendor jars (build/vendor/vendor-sbom.cdx.json)."
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
             versionString.set(project.provider { ext.vendorConfig.version })
-            defaultGroup.set(project.provider { ext.vendorConfig.defaultGroup })
+            defaultGroup.set(project.provider { ext.vendorConfig.group })
             sbomFile.set(project.layout.buildDirectory.file("vendor/${VendorSbom.FILE_NAME}"))
         }
 
@@ -713,7 +782,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             description = "Writes an HTML page of the vendor module graph (build/reports/vendor/index.html)."
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
             versionString.set(project.provider { ext.vendorConfig.version })
-            defaultGroup.set(project.provider { ext.vendorConfig.defaultGroup })
+            defaultGroup.set(project.provider { ext.vendorConfig.jarGroup })
             reportFile.set(project.layout.buildDirectory.file("reports/vendor/index.html"))
         }
 
@@ -728,10 +797,11 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             description = "Writes every vendor module and bundle as a Maven repository (build/vendor-maven-repo)."
             this.vendorDir.set(vendorDir)
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+            scannedCategories.set(project.provider { ext.scannedCategories() })
             this.ivyDir.set(generate.flatMap { it.ivyDir })
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
             versionString.set(project.provider { ext.vendorConfig.version })
-            bundleGroup.set(project.provider { "${ext.vendorConfig.defaultGroup}.bundle" })
+            bundleGroup.set(project.provider { "${ext.vendorConfig.group}.bundle" })
             outputDir.set(project.layout.buildDirectory.dir("vendor-maven-repo"))
         }
 
@@ -754,7 +824,8 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
             this.vendorDir.set(vendorDir)
             repositoryUrl.set(project.provider { ext.vendorConfig.mavenCheckUrl })
-            defaultGroup.set(project.provider { ext.vendorConfig.defaultGroup })
+            defaultGroup.set(project.provider { ext.vendorConfig.group })
+            jarGroup.set(project.provider { ext.vendorConfig.jarGroup })
             failOn.set(project.provider { ext.vendorConfig.mavenCheckFailOn })
             licenseAllow.set(project.provider { ext.vendorConfig.licensesAllow })
             licenseDeny.set(project.provider { ext.vendorConfig.licensesDeny })
@@ -774,6 +845,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             description = "Compares the distribution with an earlier one (--baseline=<zip>); report in build/reports/vendor-diff."
             this.vendorDir.set(vendorDir)
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+            scannedCategories.set(project.provider { ext.scannedCategories() })
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
             baseline.convention(project.layout.file(project.provider { ext.vendorConfig.diffBaseline }))
             reportDir.set(project.layout.buildDirectory.dir("reports/vendor-diff"))
@@ -782,12 +854,6 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
 
     internal companion object {
         fun configureHttp(http: VendorHttpSettings, project: Project, ext: VendorDistributorProjectExtension) {
-            http.proxy.set(project.provider { ext.vendorConfig.httpProxy })
-            http.proxyUser.set(project.provider { ext.vendorConfig.httpProxyUser })
-            http.proxyPassword.set(
-                project.providers.gradleProperty("vendor.http.proxyPassword")
-                    .orElse(project.providers.environmentVariable("VENDOR_HTTP_PROXY_PASSWORD"))
-            )
             http.trustCertificates.from(project.provider { ext.vendorConfig.httpTrustCerts })
             http.trustStorePassword.set(
                 project.providers.gradleProperty("vendor.http.trustStorePassword")
@@ -821,6 +887,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
         ) {
             task.vendorDir.set(project.layout.dir(project.provider { ext.vendorConfig.vendorDir }))
             task.scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+            task.scannedCategories.set(project.provider { ext.scannedCategories() })
             task.includes.set(project.provider { if (slim) ext.vendorConfig.slimZipInclude else ext.vendorConfig.zipInclude })
             task.excludes.set(project.provider { if (slim) ext.vendorConfig.slimZipExclude else ext.vendorConfig.zipExclude })
             task.ivyDir.set(generate.flatMap { it.ivyDir })

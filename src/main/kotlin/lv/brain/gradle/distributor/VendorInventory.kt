@@ -102,7 +102,7 @@ internal object VendorInventory {
                     else -> "none"
                 },
                 origin = if (first.identity == VendorJarScanner.IDENTITY_RULE) {
-                    VendorJarScanner.matchingRule(first.jar.file, groupRules)?.first?.origin ?: ORIGIN_UNKNOWN
+                    VendorJarScanner.matchingRule(first.jar.file, groupRules, first.facts.definedClasses)?.first?.origin ?: ORIGIN_UNKNOWN
                 } else ORIGIN_UNKNOWN
             )
         }

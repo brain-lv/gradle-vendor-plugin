@@ -39,9 +39,13 @@ abstract class InitVendorDistributorTask : DefaultTask() {
     @get:Input
     abstract val groupRules: ListProperty<GroupRule>
 
-    /** `vendor.defaultGroup`. */
+    /** `vendor.jarGroup`, or a placeholder while it is not set. */
     @get:Input
     abstract val defaultGroup: Property<String>
+
+    /** `vendor.group`, or a placeholder while it is not set. */
+    @get:Input
+    abstract val bundleGroup: Property<String>
 
     /** `vendor.version`. */
     @get:Input
@@ -66,7 +70,7 @@ abstract class InitVendorDistributorTask : DefaultTask() {
             )
             SuggestedJar(selected.relativePath, selected.file, facts.definedClasses, coordinates, source)
         }
-        val text = render(root, jars, groupRules.get(), defaultGroup.get(), versionString.get())
+        val text = render(root, jars, groupRules.get(), defaultGroup.get(), versionString.get(), bundleGroup.get())
         val file = suggestionFile.get().asFile
         file.parentFile.mkdirs()
         file.writeText(text)
@@ -95,20 +99,19 @@ abstract class InitVendorDistributorTask : DefaultTask() {
         }
 
         /** The package most classes of [classes] are in: three segments when nearly all share them, else two. */
-        fun mainPackage(classes: Collection<String>): String? {
-            val packages = classes.filter { '/' in it && !it.startsWith("META-INF/") && !it.endsWith("module-info") && !it.endsWith("package-info") }
-                .map { it.substringBeforeLast('/').replace('/', '.') }
-            if (packages.isEmpty()) return null
-            for (depth in 3 downTo 2) {
-                val counts = packages.filter { it.count { c -> c == '.' } >= depth - 1 }
-                    .groupingBy { it.split('.').take(depth).joinToString(".") }.eachCount()
-                val best = counts.maxByOrNull { it.value } ?: continue
-                if (depth == 2 || best.value >= packages.size * 0.9) return best.key
-            }
-            return packages.first()
-        }
+        fun mainPackage(classes: Collection<String>): String? = VendorJarScanner.mainPackage(classes)
 
-        fun render(root: File, jars: List<SuggestedJar>, existingRules: List<GroupRule>, defaultGroup: String, version: String): String =
+        /** Written for `vendor.group` and `vendor.jarGroup` while they are not set. */
+        const val PLACEHOLDER_GROUP = "com.example.vendor"
+
+        fun render(
+            root: File,
+            jars: List<SuggestedJar>,
+            existingRules: List<GroupRule>,
+            defaultGroup: String,
+            version: String,
+            bundleGroup: String = PLACEHOLDER_GROUP
+        ): String =
             buildString {
                 appendLine("# Suggested by ./gradlew initVendorDistributor from the ${jars.size} jar(s) of ${root.name}/.")
                 appendLine("# Review it, copy what fits into vendor.properties, and run ./gradlew vendorReport to see the result.")
@@ -116,11 +119,17 @@ abstract class InitVendorDistributorTask : DefaultTask() {
                 appendLine("vendor.version=${version.ifEmpty { "1.0.0" }}")
                 appendLine("vendor.dir=${root.name}")
                 appendLine()
+                appendLine("# Required: the group of the bundles (vendor.bundle(\"<category>\") is <vendor.group>.bundle:<category>), and the group")
+                appendLine("# of the jars whose group is not found (<vendor.jarGroup>.<category>). Use your own reverse domain.")
+                appendLine("vendor.group=$bundleGroup")
+                appendLine("vendor.jarGroup=$defaultGroup")
+                appendLine()
 
                 val categories = jars.groupBy { category(it.relativePath) }.toSortedMap()
                 appendLine("# Categories: one per top folder. Each becomes a bundle consumers add with vendor.bundle(\"<name>\").")
                 if (categories.size <= 1) {
-                    appendLine("# All jars are in one folder, so one bundle (core) is enough; split it with vendor.category.<name>=<folder> lines.")
+                    appendLine("# All jars are in one folder, so one bundle is enough; split it with vendor.category.<name>=<folder> lines.")
+                    appendLine("vendor.category.core=**")
                 } else {
                     categories.forEach { (name, members) ->
                         val top = members.first().relativePath.substringBefore('/', "")
@@ -131,10 +140,10 @@ abstract class InitVendorDistributorTask : DefaultTask() {
                 appendLine()
 
                 val unnamed = jars.filter {
-                    it.source == VendorJarScanner.IDENTITY_FILE_NAME ||
+                    it.source == VendorJarScanner.IDENTITY_FILE_NAME || it.source == VendorJarScanner.IDENTITY_MANIFEST_GUESSED ||
                         (it.source == VendorJarScanner.IDENTITY_MANIFEST && it.coordinates.group.startsWith(defaultGroup))
                 }
-                appendLine("# Group rules for the jars that name no group of their own (they would get $defaultGroup.<category>).")
+                appendLine("# Group rules for the jars that name no group of their own (they would get a guessed group or $defaultGroup.<category>).")
                 appendLine("# The group is the main package of each jar's classes; set the origin to open-source, vendor-public or vendor-private.")
                 if (unnamed.isEmpty()) {
                     appendLine("# Every jar names its group, no rule is needed.")

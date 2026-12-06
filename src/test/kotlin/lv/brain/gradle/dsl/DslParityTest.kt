@@ -51,8 +51,8 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
     }
 
     @Test
-    fun `slimJars, compilePackages and defaultCategory from the settings block`() {
-        createSdk(compileSplit.copy(defaultCategory = "misc"))
+    fun `slimJars, compilePackages and a catch-all category from the settings block`() {
+        createSdk(compileSplit.copy(catchAllCategory = "misc"))
 
         gradle(sdkDir, "packageVendorDistribution")
 
@@ -60,7 +60,7 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         assertTrue("ivy/lv.brain.vendor.client/demo-client-1.0.0/demo-client-1.0.0-slim.jar" in files, why(files.keys))
         assertTrue("ivy/org.lite/commons-lite-3.8/commons-lite-3.8-slim.jar" !in files, why("a runtime only jar got a slim jar"))
         assertTrue(String(files.getValue("ivy/vendor-layout.properties")).contains("compileSplit=true"), why("layout marker"))
-        assertTrue("tools/unmatched-1.0.jar" in files && "$bundles/misc-2026.1.0/misc-2026.1.0.module" in files, why("defaultCategory: ${files.keys}"))
+        assertTrue("tools/unmatched-1.0.jar" in files && "$bundles/misc-2026.1.0/misc-2026.1.0.module" in files, why("catch-all category: ${files.keys}"))
 
         val client = "$bundles/client-2026.1.0/client-2026.1.0.module"
         assertEquals(listOf("demo-client", "leak"), bundleClasspath(files, client, "apiElements"), why("compile classpath of the bundle"))
@@ -68,8 +68,8 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
     }
 
     @Test
-    fun `dependencyExcludeClasses in the settings block keeps a jar out of the compile classpath`() {
-        createSdk(compileSplit.copy(dependencyExcludeClasses = listOf("org.leak")))
+    fun `dependencies ignore of a package in the settings block keeps a jar out of the compile classpath`() {
+        createSdk(compileSplit.copy(dependenciesIgnore = listOf("org.leak")))
 
         gradle(sdkDir, "packageVendorDistribution")
 
@@ -82,8 +82,8 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
     }
 
     @Test
-    fun `dependencyExcludeJars in the settings block removes the edges of a jar`() {
-        createSdk(compileSplit.copy(dependencyExcludeJars = listOf("client/lib/commons-lite-")))
+    fun `dependencies ignore of a jar in the settings block removes the edges of a jar`() {
+        createSdk(compileSplit.copy(dependenciesIgnore = listOf("client/lib/commons-lite-")))
 
         gradle(sdkDir, "packageVendorDistribution")
 
@@ -137,8 +137,7 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         createSdk(
             DistributorSettings(),
             "vendor.slimJars=true", "vendor.compilePackages=com.demo",
-            "vendor.dependencyExcludeClasses=org.leak, org.nothing.Here",
-            "vendor.dependencyExcludeJars=client/lib/commons-lite-",
+            "vendor.dependencies.ignore=org.leak, org.nothing.Here, client/lib/commons-lite-",
             "vendor.category.client=client/lib/**", "vendor.category.server=server/lib"
         )
 
@@ -160,8 +159,8 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
     @Test
     fun `the settings block wins over vendor properties for the exclusions`() {
         createSdk(
-            compileSplit.copy(dependencyExcludeClasses = listOf("org.leak")),
-            "vendor.dependencyExcludeClasses=org.lite"
+            compileSplit.copy(dependenciesIgnore = listOf("org.leak")),
+            "vendor.dependencies.ignore=org.lite"
         )
 
         gradle(sdkDir, "packageVendorDistribution")
@@ -177,11 +176,11 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         createSdk(compileSplit)
         gradle(sdkDir, "generateVendorIvyRepo")
         createApp(listOf(Dep.Bundle("server")))
-        File(appDir, "vendor.properties").appendText("vendor.dependencyExcludeClasses=org.leak\n")
+        File(appDir, "vendor.properties").appendText("vendor.dependencies.ignore=org.leak\n")
 
         val result = gradleFails(appDir, "help")
 
-        assertTrue(result.output.contains("vendor.dependencyExcludeClasses"), why(result.output))
+        assertTrue(result.output.contains("vendor.dependencies.ignore"), why(result.output))
     }
 
     // ---- consumer: build scripts of the application ----

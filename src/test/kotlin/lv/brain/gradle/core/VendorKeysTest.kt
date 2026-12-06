@@ -35,20 +35,19 @@ class VendorKeysTest {
     }
 
     @Test
-    fun `unknown, deprecated and secret keys warn, keys of the other plugin fail`() {
+    fun `unknown and secret keys warn, keys of the other plugin fail`() {
         val warnings = VendorKeys.check(
             listOf("vendor.version", "vendor.rule.1", "vendor.category.client", "vendor.jvmVersion.jline", "vendor.compilePackage",
-                "vendor.slimZip", "vendor.publish.password", "other.key"),
+                "vendor.publish.password", "other.key"),
             KeySide.DISTRIBUTOR
         )
-        assertEquals(3, warnings.size, warnings.joinToString("\n"))
+        assertEquals(2, warnings.size, warnings.joinToString("\n"))
         assertTrue(warnings.any { "vendor.compilePackage" in it && "did you mean vendor.compilePackages" in it }, warnings.joinToString())
-        assertTrue(warnings.any { "vendor.slimZip is deprecated" in it && "vendor.zip=both" in it }, warnings.joinToString())
         assertTrue(warnings.any { "VENDOR_PUBLISH_PASSWORD" in it }, warnings.joinToString())
 
         val error = assertThrows<IllegalArgumentException> { VendorKeys.check(listOf("vendor.url", "vendor.sha256"), KeySide.DISTRIBUTOR) }
         assertTrue("vendor.sha256, vendor.url" in error.message.orEmpty(), error.message)
-        assertThrows<IllegalArgumentException> { VendorKeys.check(listOf("vendor.dependencyExcludeClasses"), KeySide.CONSUMER) }
+        assertThrows<IllegalArgumentException> { VendorKeys.check(listOf("vendor.dependencies.ignore"), KeySide.CONSUMER) }
 
         assertEquals(emptyList<String>(), VendorKeys.check(listOf("vendor.acme.url", "vendor.strict", "vendor.checks.off"), KeySide.CONSUMER, listOf("acme")))
         assertEquals(1, VendorKeys.check(listOf("vendor.other.url"), KeySide.CONSUMER, listOf("acme")).size)
@@ -56,25 +55,24 @@ class VendorKeysTest {
 
     @Test
     fun `environment variable names`() {
-        assertEquals("VENDOR_HTTP_PROXY_PASSWORD", VendorKeys.envName("vendor.http.proxyPassword"))
+        assertEquals("VENDOR_HTTP_TRUST_STORE_PASSWORD", VendorKeys.envName("vendor.http.trustStorePassword"))
         assertEquals("VENDOR_PUBLISH_PASSWORD", VendorKeys.envName("vendor.publish.password"))
     }
 
     @Test
-    fun `strict, checks off and the old keys decide the level of a check`() {
-        assertEquals("warn", VendorKeys.checkLevel("jpms", false, emptyList(), null, "warn"))
-        assertEquals("fail", VendorKeys.checkLevel("jpms", true, emptyList(), null, "warn"))
-        assertEquals("off", VendorKeys.checkLevel("jpms", true, listOf("JPMS"), null, "warn"))
-        assertEquals("warn", VendorKeys.checkLevel("jpms", true, emptyList(), "warn", "warn"), "an old key still wins")
+    fun `strict and checks off decide the level of a check`() {
+        assertEquals("warn", VendorKeys.checkLevel("jpms", false, emptyList(), "warn"))
+        assertEquals("fail", VendorKeys.checkLevel("jpms", true, emptyList(), "warn"))
+        assertEquals("off", VendorKeys.checkLevel("jpms", true, listOf("JPMS"), "warn"))
         assertEquals(listOf("missingClasses", "pom"), VendorKeys.parseChecksOff("missingclasses, pom"))
         assertThrows<IllegalArgumentException> { VendorKeys.parseChecksOff("jpm") }
 
         assertEquals("fail", DistributorVendorConfig.pomLevel("warn", true, emptyList()))
         assertEquals("add", DistributorVendorConfig.pomLevel("add", true, emptyList()))
         assertEquals("off", DistributorVendorConfig.pomLevel("warn", true, listOf("pom")))
-        assertEquals(DistributorVendorConfig.STRICT_MAVEN_FAIL_ON, DistributorVendorConfig.mavenFailOn(null, true, emptyList()))
-        assertEquals(emptyList<String>(), DistributorVendorConfig.mavenFailOn(null, true, listOf("maven")))
-        assertEquals(listOf("notfound"), DistributorVendorConfig.mavenFailOn("notfound", false, emptyList()))
+        assertEquals(DistributorVendorConfig.STRICT_MAVEN_FAIL_ON, DistributorVendorConfig.mavenFailOn(true, emptyList()))
+        assertEquals(emptyList<String>(), DistributorVendorConfig.mavenFailOn(true, listOf("maven")))
+        assertEquals(emptyList<String>(), DistributorVendorConfig.mavenFailOn(false, emptyList()))
     }
 
     @Test
@@ -105,8 +103,6 @@ class VendorKeysTest {
         val selection = VendorJarScanner.selectJars(vendor, rules, null, null)
         assertEquals(mapOf("client/a-1.0.jar" to "client", "tools/b-1.0.jar" to "all"), selection.jars.associate { it.relativePath to it.category })
 
-        val config = DistributorVendorConfig("1", "g", "misc", vendor, false, emptyList(), emptyList(), defaultCategoryExplicit = true)
-        assertEquals(listOf(CategoryRule("misc", listOf("**"))), config.effectiveCategoryRules())
     }
 
     @Test

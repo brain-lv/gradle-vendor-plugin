@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.support.TestDefaults
 import groovy.json.JsonSlurper
 import lv.brain.gradle.support.SyntheticJars
 import org.gradle.testkit.runner.GradleRunner
@@ -44,7 +45,7 @@ class IdentifyVendorJarsTaskTest {
     }
 
     private fun gradle(vararg args: String): String =
-        GradleRunner.create().withProjectDir(sdk).withPluginClasspath().withArguments(*args, "--stacktrace").build().output
+        GradleRunner.create().withProjectDir(TestDefaults.ensure(sdk)).withPluginClasspath().withArguments(*args, "--stacktrace").build().output
 
     private fun setUp(settingsRepository: Boolean) {
         val platform = File(sdk, "vendor/lib/platform-7.0.0.jar")
@@ -103,6 +104,23 @@ class IdentifyVendorJarsTaskTest {
 
         val again = gradle("identifyVendorJars", "--rerun-tasks")
         assertTrue("0 asked now" in again, again)
+        val log = File(sdk, "build/vendor/logs/identify.log").readText()
+        assertTrue("lib/secret-1.0.jar not looked up, vendor.rule" in log && "lib/platform-7.0.0.jar -> com.acme.platform" in log, log)
+        assertTrue("Vendor details of identifyVendorJars:" in again, again)
+    }
+
+    @Test
+    fun `jars outside every category are neither read nor looked up`() {
+        setUp(settingsRepository = false)
+        File(sdk, "vendor.properties").appendText("\nvendor.category.lib=lib\n")
+        File(sdk, "vendor/samples/broken-1.0.jar").apply { parentFile.mkdirs() }.writeText("not a jar")
+
+        val output = gradle("resolveVendorModules", "--configuration-cache")
+
+        assertTrue("2 by SHA-1, 1 by file name" in output, output)
+        assertTrue("samples/broken-1.0.jar" in output && "left out of the distribution" in output, output)
+        assertTrue("lib/platform-7.0.0.jar" in identities() && "samples/broken-1.0.jar" !in identities(), "${identities()}")
+        assertTrue("broken" !in File(sdk, "build/vendor/jar-identities.properties").readText())
     }
 
     @Test

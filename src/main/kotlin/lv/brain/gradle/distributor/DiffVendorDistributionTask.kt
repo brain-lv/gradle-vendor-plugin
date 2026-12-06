@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.core.CategoryRule
 import groovy.json.JsonOutput
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedModule
 import org.gradle.api.DefaultTask
@@ -66,11 +67,18 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
     @get:Input
     abstract val scanExcludes: ListProperty<String>
 
+    /**
+     * When not empty, only the jars one of these categories takes are read and fingerprinted; jars outside every
+     * category are ignored. Empty: every jar (a default category, or a custom classifier).
+     */
+    @get:Input
+    abstract val scannedCategories: ListProperty<CategoryRule>
+
     /** The current vendor jars. */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     val vendorJars: FileTree
-        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes)
+        get() = VendorJarScanner.jarTree(vendorDir, scanExcludes, scannedCategories)
 
     /** The current module graph written by `resolveVendorModules`. */
     @get:InputFile

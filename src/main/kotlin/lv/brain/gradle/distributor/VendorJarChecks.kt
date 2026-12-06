@@ -34,63 +34,83 @@ internal class VendorJarChecks(
     private val logger: Logger
 ) {
     /**
-     * Says for every jar where its group came from (`--info`, one line per jar), sums it up in one line, and warns about
-     * the jars whose group could not be recovered: they got the default group.
+     * Says for every jar where its group came from (`--info`, one line per jar), sums it up in one line, names the groups
+     * that were guessed, and warns about the jars that got the default group: those whose manifest gave a name and a
+     * version but no group (partly recovered), and those nothing in the jar named (not recovered).
      *
      * @param repository the repository `vendor.identify` searched (`Maven Central` or a URL), or `null` when it is off.
      */
-    fun reportIdentities(rootDir: File, defaultGroup: String, groupRules: List<GroupRule>, repository: String?) {
+    fun reportIdentities(rootDir: File, defaultGroup: String, groupRules: List<GroupRule>, repository: String?, log: Logger = logger) {
         if (inventory.isEmpty()) return
         fun path(meta: JarMetadata) = meta.file.relativeTo(rootDir).invariantSeparatorsPath
-        val unrecovered = inventory.filter { isUnrecovered(it, defaultGroup) }.toSet()
+        val unrecovered = inventory.filter { it.identity == VendorJarScanner.IDENTITY_FILE_NAME }.toSet()
+        val partial = inventory.filter { it.identity == VendorJarScanner.IDENTITY_MANIFEST && it.groupId == defaultGroup }.toSet()
+        val guessed = inventory.filter { it.identity == VendorJarScanner.IDENTITY_MANIFEST_GUESSED }
 
         inventory.sortedBy { path(it) }.forEach { meta ->
-            logger.info(
-                "Vendor group: {} -> {}:{}:{} ({})",
-                path(meta), meta.groupId, meta.artifactId, meta.version,
-                if (meta in unrecovered) "not recovered, default group" else howFound(meta, groupRules, repository)
-            )
+            val how = when (meta) {
+                in unrecovered -> "not recovered, default group"
+                in partial -> "name and version from MANIFEST.MF, no group: default group"
+                else -> howFound(meta, groupRules, repository)
+            }
+            log.info("Vendor group: {} -> {}:{}:{} ({})", path(meta), meta.groupId, meta.artifactId, meta.version, how)
         }
 
-        val counts = inventory.filter { it !in unrecovered }.groupingBy { sourceName(it.identity) }.eachCount()
+        val counts = inventory.filter { it !in unrecovered && it !in partial }.groupingBy { sourceName(it.identity) }.eachCount()
         val found = counts.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.value} ${it.key}" }
-        logger.lifecycle(
+        val missing = listOfNotNull(
+            partial.size.takeIf { it > 0 }?.let { "$it partly recovered (name and version from the manifest, no group)" },
+            unrecovered.size.takeIf { it > 0 }?.let { "$it not recovered" }
+        ).joinToString(", ")
+        log.lifecycle(
             "Vendor groups of {} jar(s): {}{} (--info names each jar and where its group came from)",
-            inventory.size, found.ifEmpty { "none recovered" },
-            if (unrecovered.isEmpty()) "" else "; ${unrecovered.size} not recovered"
+            inventory.size, found.ifEmpty { "none recovered" }, if (missing.isEmpty()) "" else "; $missing"
         )
-        if (unrecovered.isEmpty()) return
+        if (guessed.isNotEmpty()) {
+            val groups = guessed.groupBy { it.groupId }.toSortedMap()
+                .map { (group, jars) -> "$group (${jars.size})" }
+            log.lifecycle(
+                "Vendor: the group of {} jar(s) is guessed from their module name or packages, their manifest names none: {}. " +
+                    "Check them; a vendor.rule.<n> sets the real group.",
+                guessed.size, groups.take(MAX_LISTED).joinToString(", ") + if (groups.size > MAX_LISTED) ", ..." else ""
+            )
+        }
+        if (unrecovered.isEmpty() && partial.isEmpty()) return
 
         val hint = if (repository == null) {
             "Look them up by SHA-1 and file name with vendor.identify=central (or settings, or an Artifactory URL), or give"
         } else {
             "The Maven search ($repository) did not know them either. Give"
         }
-        val listed = unrecovered.sortedBy { path(it) }
-        logger.warn(
-            "Vendor: the group of {} jar(s) could not be recovered (no pom.properties or pom.xml in the jar, no Maven search hit, " +
-                "no vendor.rule.<n>, no group in the manifest), so they got a default group under {}:\n{}{}\n" +
+        fun lines(jars: Set<JarMetadata>) = jars.sortedBy { path(it) }.let { listed ->
+            listed.take(MAX_LISTED).joinToString("\n") { "    ${path(it)} -> ${it.groupId}:${it.artifactId}:${it.version}" } +
+                if (listed.size > MAX_LISTED) "\n    ... and ${listed.size - MAX_LISTED} more (--info lists all)" else ""
+        }
+        val sections = listOfNotNull(
+            partial.takeIf { it.isNotEmpty() }?.let {
+                "  name and version from the manifest, but no group in it and no package to guess one from:\n${lines(it)}"
+            },
+            unrecovered.takeIf { it.isNotEmpty() }?.let {
+                "  nothing in the jar names it (no pom.properties, pom.xml or usable manifest), and no vendor.rule.<n>:\n${lines(it)}"
+            }
+        )
+        log.warn(
+            "Vendor: the group of {} jar(s) could not be recovered, so they got a default group under {}:\n{}\n" +
                 "{} them their real group with a rule such as vendor.rule.1=^(name-prefix.*?)-(\\d.*)\\.jar$ -> <group> " +
                 "open-source, vendor-public or vendor-private.",
-            listed.size, defaultGroup,
-            listed.take(MAX_LISTED).joinToString("\n") { "  ${path(it)} -> ${it.groupId}:${it.artifactId}:${it.version}" },
-            if (listed.size > MAX_LISTED) "\n  ... and ${listed.size - MAX_LISTED} more (--info lists all)" else "",
-            hint
+            partial.size + unrecovered.size, defaultGroup, sections.joinToString("\n"), hint
         )
     }
-
-    private fun isUnrecovered(meta: JarMetadata, defaultGroup: String): Boolean =
-        meta.identity == VendorJarScanner.IDENTITY_FILE_NAME ||
-            (meta.identity == VendorJarScanner.IDENTITY_MANIFEST && meta.groupId == defaultGroup)
 
     private fun howFound(meta: JarMetadata, groupRules: List<GroupRule>, repository: String?): String = when (meta.identity) {
         VendorJarScanner.IDENTITY_POM_PROPERTIES -> "pom.properties in the jar"
         VendorJarScanner.IDENTITY_POM_XML -> "pom.xml in the jar"
         VendorJarScanner.IDENTITY_REPOSITORY_SHA1 -> "Maven search by SHA-1 in ${repository ?: "the repository"}"
         VendorJarScanner.IDENTITY_REPOSITORY_NAME -> "Maven search by file name in ${repository ?: "the repository"}"
-        VendorJarScanner.IDENTITY_RULE -> VendorJarScanner.matchingRule(meta.file, groupRules)
-            ?.let { (rule, _) -> "vendor.rule ${rule.regex.pattern} -> ${rule.group}" } ?: "a vendor.rule.<n>"
+        VendorJarScanner.IDENTITY_RULE -> VendorJarScanner.matchingRule(meta.file, groupRules, meta.definedClasses)
+            ?.let { (rule, _) -> "vendor.rule ${rule.pattern} -> ${rule.group}" } ?: "a vendor.rule.<n>"
         VendorJarScanner.IDENTITY_MANIFEST -> "MANIFEST.MF of the jar"
+        VendorJarScanner.IDENTITY_MANIFEST_GUESSED -> "name and version from MANIFEST.MF, group guessed from the module name or packages"
         else -> meta.identity
     }
 
@@ -101,6 +121,7 @@ internal class VendorJarChecks(
         VendorJarScanner.IDENTITY_REPOSITORY_NAME -> "by Maven search (file name)"
         VendorJarScanner.IDENTITY_RULE -> "from vendor.rule"
         VendorJarScanner.IDENTITY_MANIFEST -> "from the manifest"
+        VendorJarScanner.IDENTITY_MANIFEST_GUESSED -> "guessed from packages (name and version from the manifest)"
         else -> "from $identity"
     }
 

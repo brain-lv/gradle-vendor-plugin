@@ -1,8 +1,20 @@
 name: Publish to Gradle Plugin Portal
 
 on:
+  # A release made by hand in the GitHub UI.
   release:
     types: [published]
+  # A merged pull request that changes the version (release.yml).
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build and publish.
+        type: string
+        required: true
+      version:
+        description: The version the commit must declare in build.gradle.kts.
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -14,10 +26,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Verify release tag matches project version
+        env:
+          EXPECTED: ${{ inputs.version }}
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          TAG_VERSION="${EXPECTED:-${GITHUB_REF_NAME#v}}"
           BUILD_VERSION=$(grep -E '^version\s*=' build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           echo "Tag version: $TAG_VERSION | Build version: $BUILD_VERSION"
           if [ "$TAG_VERSION" != "$BUILD_VERSION" ]; then

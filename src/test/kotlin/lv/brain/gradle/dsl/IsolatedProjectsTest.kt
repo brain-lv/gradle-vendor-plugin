@@ -63,9 +63,9 @@ abstract class IsolatedProjectsTest(dsl: Dsl) : PluginTestBase(dsl) {
     }
 
     @Test
-    fun `category includes and a default category work with isolated projects`() {
+    fun `category includes and a catch-all category work with isolated projects`() {
         // category includes are what the DSL offers for isolated projects: they are plain values
-        createSdk(compileSplit.copy(defaultCategory = "misc"))
+        createSdk(compileSplit.copy(catchAllCategory = "misc"))
 
         val result = gradle(sdkDir, "packageVendorDistribution", isolated)
 

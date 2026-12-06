@@ -247,7 +247,7 @@ abstract class AnalyzeVendorDependenciesTask : DefaultTask() {
     val vendorRootPaths: List<String>
         get() = vendorRoots.files.map { it.absolutePath }.sorted()
 
-    /** `public`, `protected` (default), `package` or `private`: how hidden an API member may be and still be followed. */
+    /** `public`, `protected`, `package` (default) or `private`: how hidden an API member may be and still be followed. */
     @get:Input
     abstract val visibility: Property<String>
 
@@ -268,13 +268,13 @@ abstract class AnalyzeVendorDependenciesTask : DefaultTask() {
     abstract val scanCacheDir: DirectoryProperty
 
     /** Sets [visibility] from the command line. */
-    @Option(option = "visibility", description = "public, protected (default), package or private")
+    @Option(option = "visibility", description = "public, protected, package (default) or private")
     fun visibilityOption(value: String) {
         visibility.set(value)
     }
 
     init {
-        visibility.convention("protected")
+        visibility.convention("package")
     }
 
     /** Analyses the classes and writes the report. */

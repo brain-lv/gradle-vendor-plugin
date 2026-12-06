@@ -49,8 +49,18 @@ internal class RawReferences(
     val classVersion: Int = 0,
     val sha256: String = "",
     val signatures: Map<String, List<String>> = emptyMap(),
-    val classVersions: Map<Int, Int> = if (classVersion >= 45) mapOf(classVersion to 1) else emptyMap()
+    val classVersions: Map<Int, Int> = if (classVersion >= 45) mapOf(classVersion to 1) else emptyMap(),
+    /** The class file version of every class, by internal name. */
+    val classMajors: Map<String, Int> = emptyMap()
 ) {
+    /** These references with the classes [ignored] takes left out of [classVersion] and [classVersions]. */
+    fun withoutClassVersions(ignored: (String) -> Boolean): RawReferences {
+        val kept = classMajors.filterKeys { !ignored(it) }
+        if (kept.size == classMajors.size) return this
+        val versions = kept.values.filter { it >= 45 }.groupingBy { it }.eachCount().toSortedMap()
+        return RawReferences(body, api, annotations, versions.keys.maxOrNull() ?: 0, sha256, signatures, versions, kept)
+    }
+
     /** The Java version the newest class needs. */
     val javaVersion: Int? get() = if (classVersion >= 45) maxOf(1, classVersion - 44) else null
 
@@ -133,6 +143,7 @@ internal class ClassReferenceCollector(private val ownClasses: Set<String>) {
     private val signatures = TreeMap<String, Map<String, Int>>()
     private var classVersion = 0
     private val classVersions = TreeMap<Int, Int>()
+    private val classMajors = TreeMap<String, Int>()
     private var currentSignatures = HashMap<String, Int>()
     private var classLevel = ApiVisibility.PUBLIC
     private var memberLevel = ApiVisibility.PUBLIC
@@ -158,7 +169,7 @@ internal class ClassReferenceCollector(private val ownClasses: Set<String>) {
 
     fun result(sha256: String): RawReferences = RawReferences(
         body.mapValues { it.value.toList() }, api.mapValues { it.value.toList() }, annotations.mapValues { it.value.toList() },
-        classVersion, sha256, encodeSignatures(signatures), classVersions.toMap()
+        classVersion, sha256, encodeSignatures(signatures), classVersions.toMap(), classMajors.toMap()
     )
 
     private fun foreign(name: String?): Boolean = name != null && name !in ownClasses && !name.startsWith("java/")
@@ -242,6 +253,7 @@ internal class ClassReferenceCollector(private val ownClasses: Set<String>) {
             val major = version and 0xFFFF
             classVersion = maxOf(classVersion, major)
             if (major >= 45) classVersions.merge(major, 1, Int::plus)
+            classMajors[name] = major
             apiClass = access and Opcodes.ACC_PUBLIC != 0 && !name.endsWith("/package-info") && name != "package-info"
             classLevel = ApiVisibility.of(access)
             memberLevel = ApiVisibility.PUBLIC
@@ -328,6 +340,11 @@ internal class JarScanCache(private val dir: File?) {
                 out.writeInt(major)
                 out.writeInt(count)
             }
+            out.writeInt(raw.classMajors.size)
+            for ((name, major) in raw.classMajors) {
+                out.writeUTF(name)
+                out.writeInt(major)
+            }
             for (section in listOf(raw.body, raw.api, raw.annotations, raw.signatures)) {
                 out.writeInt(section.size)
                 for ((from, targets) in section) {
@@ -347,6 +364,8 @@ internal class JarScanCache(private val dir: File?) {
             val sha256 = input.readUTF()
             val classVersions = TreeMap<Int, Int>()
             repeat(input.readInt()) { classVersions[input.readInt()] = input.readInt() }
+            val classMajors = TreeMap<String, Int>()
+            repeat(input.readInt()) { classMajors[input.readUTF()] = input.readInt() }
             fun section(): Map<String, List<String>> {
                 val result = LinkedHashMap<String, List<String>>()
                 repeat(input.readInt()) {
@@ -358,11 +377,11 @@ internal class JarScanCache(private val dir: File?) {
             val body = section()
             val api = section()
             val annotations = section()
-            RawReferences(body, api, annotations, classVersion, sha256, section(), classVersions)
+            RawReferences(body, api, annotations, classVersion, sha256, section(), classVersions, classMajors)
         }
 
     companion object {
-        private const val FORMAT = 4
+        private const val FORMAT = 5
         private const val SUFFIX = ".refs"
     }
 }

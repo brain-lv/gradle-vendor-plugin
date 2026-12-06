@@ -45,8 +45,8 @@ class DependencyOverridesTest {
     @Test
     fun `vendor properties and the settings block add and remove dependencies`() {
         createSdk(
-            "vendor.dependencyAdd=core->extra\n",
-            "vendorDistributor { dependencyRemove.add(\"core->commons-lite\") }\n"
+            "vendor.dependencies.add=core->extra\n",
+            "vendorDistributor { dependencies { remove(\"core->commons-lite\") } }\n"
         )
 
         GradleEnv.build(sdk, "resolveVendorModules")

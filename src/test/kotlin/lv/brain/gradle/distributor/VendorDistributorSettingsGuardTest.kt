@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.support.TestDefaults
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -39,7 +40,7 @@ class VendorDistributorSettingsGuardTest {
     }
 
     private fun runner(vararg args: String) = GradleRunner.create()
-        .withProjectDir(projectDir)
+        .withProjectDir(TestDefaults.ensure(projectDir))
         .withPluginClasspath()
         .withArguments(*args, "--stacktrace")
 

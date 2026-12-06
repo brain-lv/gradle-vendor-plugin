@@ -76,7 +76,7 @@ class MavenCheckTest {
             vendor.rule.3=^(util|web|core)-(\d.*)\.jar$ -> org.oss oss
             vendor.mavenCheck.url=${repo.toURI()}
             vendor.licenses.deny=AGPL-*
-            vendor.licenses.unknown=off
+            vendor.checks.off=licenses, missingClasses, jpms
             """.trimIndent() + "\n"
         )
         File(sdk, "settings.gradle.kts").writeText("plugins { id(\"lv.brain.vendor-distributor\") }\nrootProject.name = \"vendor-sdk\"\n")
@@ -94,7 +94,7 @@ class MavenCheckTest {
         assertTrue("1 published dependency(ies) the graph does not reach" in output, output)
         assertEquals(listOf(mapOf("module" to "util", "licenses" to listOf("GNU Affero General Public License v3"))), report["licenses"])
 
-        File(sdk, "vendor.properties").appendText("vendor.mavenCheck.failOn=differs, dependencies, licenses\n")
+        File(sdk, "vendor.properties").appendText("vendor.strict=true\n")
         val failed = GradleEnv.buildAndFail(sdk, "verifyVendorAgainstMaven").output
         assertTrue(
             "1 jar(s) differ from the published ones; 1 published dependency(ies) are not in the graph; " +
