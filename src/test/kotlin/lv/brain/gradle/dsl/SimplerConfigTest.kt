@@ -149,7 +149,9 @@ class SimplerConfigTest {
         val output = GradleEnv.build(sdk, "resolveVendorModules").output
 
         val logs = File(sdk, "build/vendor/logs")
-        assertTrue("Vendor details of resolveVendorModules: ${logs.absolutePath} (" in output, output)
+        // Gradle logs the canonical path: /private/var rather than /var on macOS, long names rather than RUNNER~1 on Windows.
+        val announced = checkNotNull(output.lines().firstOrNull { it.startsWith("Vendor details of resolveVendorModules: ") }) { output }
+        assertEquals(logs.canonicalFile, File(announced.removePrefix("Vendor details of resolveVendorModules: ").substringBefore(" (")).canonicalFile, output)
         assertFalse("Vendor group: client/lib/api-1.0.jar" in output, output)
         val identity = File(logs, "identity.log").readText()
         assertTrue("Vendor group: client/lib/api-1.0.jar -> com.acme.sdk:api:1.0 (vendor.rule package:com.acme -> com.acme.sdk)" in identity, identity)
