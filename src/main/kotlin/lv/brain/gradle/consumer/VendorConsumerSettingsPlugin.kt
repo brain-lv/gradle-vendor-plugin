@@ -7,6 +7,9 @@
 
 package lv.brain.gradle.consumer
 
+import lv.brain.gradle.core.VendorConfigReport
+import lv.brain.gradle.core.VendorConfigTask
+import lv.brain.gradle.core.VendorPropertySource
 import lv.brain.gradle.core.ConsumerVendorConfig
 import lv.brain.gradle.core.GitExcludeSource
 import lv.brain.gradle.core.GradleSupport
@@ -67,7 +70,8 @@ class VendorConsumerSettingsPlugin @Inject constructor(
     override fun apply(settings: Settings) {
         GradleSupport.requireSupported("lv.brain.vendor-consumer")
         val logger = org.gradle.api.logging.Logging.getLogger(VendorConsumerSettingsPlugin::class.java)
-        val configs = ConsumerVendorConfig.loadAll(settings) { logger.warn("Vendor: $it") }
+        var source: VendorPropertySource? = null
+        val configs = ConsumerVendorConfig.loadAll(settings, source = { source = it }) { logger.warn("Vendor: $it") }
         val shared = configs.first()
         if (shared.gitExclude) GitExcludeSource.ensure(settings)
 
@@ -110,7 +114,11 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             }
         }
 
-        val prepare = PrepareConsumerProject(context)
+        val report = VendorConfigReport.lines(
+            "lv.brain.vendor-consumer", checkNotNull(source),
+            contexts.map { "Distribution ${it.config.displayName}: ${it.vendorHomeDir}" }
+        )
+        val prepare = PrepareConsumerProject(context, report)
         settings.gradle.lifecycle.beforeProject(prepare)
 
         if (!buildFeatures.isolatedProjects.active.get()) {
@@ -260,10 +268,15 @@ private fun resolveArchive(settings: Settings, config: ConsumerVendorConfig, kin
 }
 
 internal class PrepareConsumerProject(
-    private val context: ResolvedVendorContext
+    private val context: ResolvedVendorContext,
+    private val configReport: List<String> = emptyList()
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         if (project.plugins.hasPlugin(VendorConsumerProjectPlugin::class.java)) return
+
+        if (project.path == ":") {
+            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) { report.set(configReport) }
+        }
 
         context.distributions.forEach {
             project.repositories.addVendorIvyRepository(it.repositoryName, it.vendorHomeDir, it.onlyModules)

@@ -41,7 +41,7 @@ spotless {
     }
 }
 group = "lv.brain"
-version = "4.0.0"
+version = "4.1.0"
 
 repositories {
     mavenCentral()
@@ -191,7 +191,7 @@ tasks.test {
         )
     }
     useJUnitPlatform {
-        excludeTags("gradle-matrix-only")
+        excludeTags("gradle-matrix-only", "benchmark")
     }
     testLogging {
         showStandardStreams = true
@@ -199,13 +199,32 @@ tasks.test {
     }
 }
 
-// Integration tests on the latest Gradle 8 and 9; options are described in docs/development.md.
-val integrationGradleVersions = mapOf("8" to "8.14.6", "9" to "9.9.2")
+// How long a large SDK takes; prints the times and writes build/reports/benchmark/vendor-benchmark.txt. Not part of check.
+tasks.register<Test>("benchmark") {
+    group = "verification"
+    description = "Times the distributor on a large synthetic SDK (-PbenchmarkJars=<n>, -PbenchmarkClasses=<n>)."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("benchmark") }
+    systemProperty("vendor.benchmark.jars", providers.gradleProperty("benchmarkJars").getOrElse("1000"))
+    systemProperty("vendor.benchmark.classes", providers.gradleProperty("benchmarkClasses").getOrElse("20"))
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+    outputs.upToDateWhen { false }
+    testLogging {
+        showStandardStreams = true
+        events("passed", "failed")
+    }
+}
+
+// Integration tests on the oldest supported Gradle (README: "Gradle 8.11 or newer") and the latest Gradle 8 and 9;
+// options are described in docs/development.md.
+val integrationGradleVersions = mapOf("Min" to "8.11.1", "8" to "8.14.6", "9" to "9.9.2")
 
 val integrationTestTasks = integrationGradleVersions.map { (major, defaultVersion) ->
     tasks.register<Test>("integrationTestGradle$major") {
         group = "verification"
-        description = "Runs the Groovy and Kotlin DSL integration tests on Gradle $major (-PintegrationGradle$major=<version>)."
+        description = "Runs the Groovy and Kotlin DSL integration tests on Gradle ${if (major == "Min") "8.11, the oldest supported" else major} " +
+            "(-PintegrationGradle$major=<version>)."
         testClassesDirs = sourceSets["test"].output.classesDirs
         classpath = sourceSets["test"].runtimeClasspath
         useJUnitPlatform { includeTags("gradle-matrix", "gradle-matrix-only") }
@@ -222,7 +241,7 @@ val integrationTestTasks = integrationGradleVersions.map { (major, defaultVersio
 
 tasks.register("integrationTest") {
     group = "verification"
-    description = "Runs the integration tests on the latest Gradle 8 and Gradle 9."
+    description = "Runs the integration tests on the oldest supported Gradle, the latest Gradle 8 and Gradle 9."
     dependsOn(integrationTestTasks)
 }
 

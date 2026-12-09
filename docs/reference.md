@@ -151,6 +151,7 @@ key; a distributor key fails the build.
 
 | Task | Where | Output |
 | ----- | ----- | ----- |
+| `vendorConfig` | distributor and consumer, root project | prints each `vendor.*` key the plugin read, its value and its source, and the keys that keep their defaults; passwords, tokens and private keys are masked |
 | `initVendorDistributor` | distributor, root project; runs even while `vendor.properties` is the generated sample | `build/vendor/vendor.properties.suggested` |
 | `identifyVendorJars` | distributor, root project; writes `build/vendor/logs/identify.log`; run by `resolveVendorModules` unless `vendor.identify=off` (`--refresh` asks again for every jar); jars a `vendor.rule.<n>` matches are not looked up | `build/vendor/jar-identities.properties`, and the machine cache `~/.gradle/caches/vendor-identify/` |
 | `resolveVendorModules` | distributor, root project | `build/vendor/module-dependencies.json`, and the detail logs `build/vendor/logs/jars.log`, `identity.log`, `dependencies.log`, `dependency-map.log`, `checks.log` |
@@ -178,6 +179,8 @@ key; a distributor key fails the build.
 `resolveVendorModules` writes a report to `build/vendor/module-dependencies.json` (it is also included in the ZIP). Use it when troubleshooting: it lists every selected module with its coordinates, category, whether it is a compile jar (and why: `compileReason`; the `compileVisibility` used is at the top), where its coordinates come from (`identity`: `pom.properties`, `pom.xml`, `repository-sha1`, `rule`, `repository-name`, `manifest`, `manifest-guessed` (name and version from the manifest, group guessed from the module name or packages) or `file-name`), the Gradle plugin ids it defines, and its dependencies, its SHA-256, Java version and licenses, together with the classes found in several jars (`sharedClasses`), the classes no jar has (`missingClasses`), the findings of the pom check (`pomCheck`), the excluded jars, the dependencies left out as redundant, and the circular dependencies that were broken.
 
 ## Errors and what they mean
+
+On Gradle 8.13 or newer, the findings of the checks (missing classes, module path, licences, the Maven check, classpath clashes and duplicate classes) are also reported to Gradle's Problems API: they appear in `build/reports/problems/problems-report.html` and in IDEs that read it, with what to do and a link to these docs. Where to start from a symptom: [Troubleshooting](troubleshooting.md).
 
 | Message starts with | Cause and fix |
 | ----- | ----- |

@@ -48,8 +48,14 @@ object SlimJarGenerator {
         }
     }
 
+    /**
+     * The resources a compiler reads. `META-INF/services/` is left out: a slim jar is only compiled against, and a
+     * compiler that finds an annotation processor, compiler plugin or Groovy AST transformation listed there would load
+     * a class without method bodies and fail with "Absent Code attribute in method that is not native or abstract"
+     * (log4j-core lists its annotation processors there).
+     */
     private fun isKeptResource(name: String): Boolean =
-        name == MODULE_INFO || name == "META-INF/MANIFEST.MF" || name.startsWith("META-INF/services/") || name.endsWith(".kotlin_module")
+        name == MODULE_INFO || name == "META-INF/MANIFEST.MF" || name.endsWith(".kotlin_module")
 
     private const val CLASS_SUFFIX = ".class"
     private const val MODULE_INFO = "module-info.class"

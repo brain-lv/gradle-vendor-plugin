@@ -7,6 +7,9 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.core.VendorProblems
+import org.gradle.api.problems.Problems
+import javax.inject.Inject
 import groovy.json.JsonOutput
 import java.io.File
 import java.net.URI
@@ -20,7 +23,6 @@ import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.core.LicensePolicy
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedModule
 import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
@@ -51,6 +53,10 @@ import org.w3c.dom.Element
  */
 @DisableCachingByDefault(because = "Asks a remote repository")
 abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
+    /** Gradle's Problems API; the checks report their findings there as well. */
+    @get:Inject
+    protected abstract val problemsApi: Problems
+
     /** Extra root certificates for the requests, see [VendorHttpSettings]; the proxy is the JVM's. */
     @get:Nested
     abstract val http: VendorHttpSettings
@@ -158,7 +164,11 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
 
         val failures = MavenCheckFindings.failures(failOn.get().map { it.trim().lowercase() }.toSet(), counts, missingCount, licenseFindings.size)
         if (failures.isNotEmpty()) {
-            throw GradleException("Vendor Maven check failed (vendor.strict): ${failures.joinToString("; ")}. See $reportText")
+            VendorProblems(problemsApi).fail(
+                "maven-check", "Vendor jars differ from Maven",
+                "Vendor Maven check failed (vendor.strict): ${failures.joinToString("; ")}. See $reportText",
+                "Replace the jars that differ with the published ones, or give them their own group with vendor.rule.<n>."
+            )
         }
     }
 

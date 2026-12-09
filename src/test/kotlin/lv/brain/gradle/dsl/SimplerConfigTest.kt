@@ -165,6 +165,45 @@ class SimplerConfigTest {
     }
 
     @Test
+    fun `missing classes are reported to the problems report as well`() {
+        createSdk()
+        SyntheticJars.write(File(sdk, "vendor/client/lib/web-2.0.jar"), mapOf(
+            "com/acme/web/Web.class" to SyntheticJars.clazz("com/acme/web/Web", bodyUses = "com/elsewhere/Gone")
+        ))
+
+        val output = GradleEnv.build(sdk, "resolveVendorModules").output
+
+        assertTrue("com.elsewhere" in output, output)
+        val report = File(sdk, "build/reports/problems/problems-report.html")
+        assertTrue(report.isFile, output)
+        val html = report.readText()
+        assertTrue("Classes the vendor jars use are missing" in html || "missing-classes" in html, html.takeLast(3000))
+    }
+
+    @Test
+    fun `vendorConfig shows each value with the source that won`() {
+        createSdk(
+            "vendor.zip=slim", "vendor.slimJars=false", "vendor.dependencies.ignre=x",
+            settingsBlock = "vendorDistributor {\n    compileVisibility.set(\"public\")\n    rules { packages(\"com.acme\", \"com.acme.sdk\", \"vendor-public\") }\n}\n"
+        )
+        File(sdk, "vendor.local.properties").writeText("vendor.slimJars=true\n")
+
+        val output = GradleEnv.build(sdk, "vendorConfig", "-Pvendor.zip=both", "-Dvendor.strict=true").output
+
+        fun line(key: String) = output.lines().firstOrNull { it.trim().startsWith("$key ") }.orEmpty()
+        assertTrue("Vendor configuration of lv.brain.vendor-distributor" in output, output)
+        assertTrue(line("vendor.compileVisibility").endsWith("= public   [settings block]"), output)
+        assertTrue(line("vendor.zip").endsWith("= both   [Gradle property (-P or gradle.properties)]"), output)
+        assertTrue(line("vendor.strict").endsWith("= true   [system property (-D)]"), output)
+        assertTrue(line("vendor.slimJars").endsWith("= true   [vendor.local.properties]"), output)
+        assertTrue(line("vendor.category.client").endsWith("= client   [vendor.properties]"), output)
+        assertTrue("1 group rule(s) in the settings block" in output, output)
+        val notSet = output.substringAfter("Not set, so their defaults apply:").substringBefore("\n\n")
+        assertTrue("  vendor.pomCheck" in notSet, output)
+        assertTrue("  vendor.dependencies.ignre" in output.substringAfter("Set, but not read"), output)
+    }
+
+    @Test
     fun `rules are given in the settings block in order, before the vendor rule keys`() {
         SyntheticJars.write(File(sdk, "vendor/tools/legacy-3.1.jar"), mapOf("org/legacy/L.class" to SyntheticJars.clazz("org/legacy/L")))
         createSdk(

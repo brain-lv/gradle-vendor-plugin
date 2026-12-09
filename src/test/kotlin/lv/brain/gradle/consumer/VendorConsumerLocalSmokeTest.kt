@@ -129,6 +129,23 @@ class VendorConsumerLocalSmokeTest {
     }
 
     @Test
+    fun `vendorConfig names the source of each value and masks the token`() {
+        gradle(sdkDir, "generateVendorIvyRepo")
+        File(appDir, "vendor.local.properties").writeText("vendor.localDir=../sdk/vendor\n")
+
+        val output = gradle(appDir, "vendorConfig", "-Pvendor.authToken=hunter2")
+
+        fun line(key: String) = output.lines().firstOrNull { it.trim().startsWith("$key ") }.orEmpty()
+        assertTrue("Vendor configuration of lv.brain.vendor-consumer" in output, output)
+        assertTrue(line("vendor.version").endsWith("= 2026.1.0   [vendor.properties]"), output)
+        assertTrue(line("vendor.localDir").endsWith("= ../sdk/vendor   [vendor.local.properties]"), output)
+        assertTrue(line("vendor.authToken").endsWith("= ****   [Gradle property (-P or gradle.properties)]"), output)
+        assertTrue("hunter2" !in output, output)
+        assertTrue("  vendor.cacheMode" in output.substringAfter("Not set, so their defaults apply:"), output)
+        assertTrue("Distribution default: " in output, output)
+    }
+
+    @Test
     fun `local files of a project in a subfolder are excluded through the parent repository`() {
         gradle(sdkDir, "generateVendorIvyRepo")
         File(tmp, ".git").mkdirs()

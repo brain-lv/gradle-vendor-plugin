@@ -405,6 +405,8 @@ A consumer only accepts distributions with the repository layout of its own plug
 
 With `vendor.slimJars=true` the distributor also builds a `-slim.jar` of every compile jar: the same classes and signatures without method bodies and private members. Consumers compile against these and run with the full jars.
 
+A slim jar has no `META-INF/services/` files, so compilers do not find annotation processors, compiler plugins or Groovy AST transformations in it: their classes cannot run without method bodies (`Absent Code attribute in method that is not native or abstract`). To run an annotation processor of a vendor jar, put the full jar on the processor path, for example `annotationProcessor files("<path to the jar>")`.
+
 The gain is small in most builds: `javac` only reads the classes your code uses, and Gradle reads a vendor jar once and remembers it. It helps most with very large jars on slow disks. The downside is in the IDE: IntelliJ IDEA shows the compile classpath, so navigating into vendor code shows signatures without bodies. Use `vendor.compilePackages` for a small compile classpath; switch on `vendor.slimJars` only when you measure a gain.
 
 To see what Gradle compiles against:

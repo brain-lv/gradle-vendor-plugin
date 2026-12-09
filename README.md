@@ -163,7 +163,8 @@ Everything else has a safe default.
 | [Patcher](docs/patcher.md) | Step types, failure messages, making and refreshing patches. |
 | [Delivery checks](docs/delivery-checks.md) | The HTML report, missing classes, Java versions, SBOM and checksums, Maven Central verification, licence policy, signing. |
 | [Reference](docs/reference.md) | Every property and DSL option, every task, every error message and what to do about it. |
-| [Development](docs/development.md) | Running the plugin tests on several Gradle versions. |
+| [Troubleshooting](docs/troubleshooting.md) | Start from what you see: a wrong value, a missing jar or class, a wrong group, a failed download, a slow build. |
+| [Development](docs/development.md) | Running the plugin tests on several Gradle versions, the benchmark, releasing. |
 
 ## How this plugin is built
 

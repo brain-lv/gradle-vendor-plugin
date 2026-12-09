@@ -6,12 +6,28 @@ source of this repository.
 * `vendor-sdk/`: the distributor. `acme-platform/lib` gets 15 open-source jars from Maven Central (the Spring jars
   carry no pom), `acme-platform/modules` the vendor's own `acme-core.jar`, built from source.
 * `vendor-app/`: the consumer. It compiles against the vendor API only and runs with every jar.
+* `plugin-access-check/`: checks that a released version of `lv.brain.vendor-distributor` can be downloaded, from
+  the Gradle Plugin Portal or from your company's repository. Unlike the two above, it uses the published plugin.
 
 ```bash
 ./gradlew -p samples/vendor-sdk packageVendorDistribution
 ./gradlew -p samples/vendor-app run printVendorClasspaths
 ./gradlew -p samples/vendor-sdk verifyVendorAgainstMaven   # compares the jars with Maven Central
 ```
+
+Is the published plugin reachable, for example through a JFrog Artifactory remote of `https://plugins.gradle.org/m2/`?
+
+```bash
+./gradlew -p samples/plugin-access-check checkPluginAccess                       # Gradle Plugin Portal, 4.0.0
+./gradlew -p samples/plugin-access-check checkPluginAccess --refresh-dependencies \
+    -PpluginVersion=4.0.0 -PpluginRepository=https://acme.jfrog.io/artifactory/gradle-plugins \
+    -PpluginRepositoryUsername=me -PpluginRepositoryPassword=<token>
+samples/plugin-access-check/check-urls.sh 4.0.0 https://acme.jfrog.io/artifactory/gradle-plugins   # file by file, with curl
+```
+
+Put the password in `~/.gradle/gradle.properties` rather than on the command line. `check-urls.sh` reads credentials
+from `REPO_USER` and `REPO_PASSWORD`. When the POMs are found but the jar is not, the repository does not follow the
+Plugin Portal's redirect to `plugins-artifacts.gradle.org`.
 
 In IntelliJ IDEA, open `samples/vendor-sdk`, run `packageVendorDistribution`, then add `samples/vendor-app` as a second
 Gradle project (Gradle tool window, `+`).
