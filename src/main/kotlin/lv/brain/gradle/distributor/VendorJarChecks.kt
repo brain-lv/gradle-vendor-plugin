@@ -13,7 +13,7 @@ import java.util.TreeSet
 import lv.brain.gradle.core.ClassExcludes
 import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.core.LicensePolicy
-import org.gradle.api.GradleException
+import lv.brain.gradle.core.VendorProblems
 import org.gradle.api.logging.Logger
 
 internal const val POM_CHECK_OFF = "off"
@@ -31,7 +31,8 @@ private const val MAX_LISTED = 20
 internal class VendorJarChecks(
     private val inventory: List<JarMetadata>,
     private val ignoredJars: Set<String>,
-    private val logger: Logger
+    private val logger: Logger,
+    private val problems: VendorProblems = VendorProblems.NONE
 ) {
     /**
      * Says for every jar where its group came from (`--info`, one line per jar), sums it up in one line, names the groups
@@ -136,8 +137,10 @@ internal class VendorJarChecks(
         val namedSplit = split.filterValues { owners -> owners.count { it in named } > 1 }
 
         modulePathProblems(duplicateNames, namedSplit)?.let { message ->
-            if (mode == MISSING_FAIL) throw GradleException(message)
-            logger.warn(message)
+            problems.warnOrFail(
+                mode == MISSING_FAIL, logger, "module-path", "Jars that cannot share the module path", message,
+                "Leave out one of the jars, or add jpms to vendor.checks.off if the application uses the classpath."
+            )
         }
         return linkedMapOf(
             "namedModules" to jars.filter { it.moduleName != null }.associate { it.moduleId to it.moduleName },
@@ -192,9 +195,10 @@ internal class VendorJarChecks(
             logger.info("  missing {}: {} (used by {})", pkg.replace('/', '.'), m.classes.take(10).joinToString { it.replace('/', '.') }, m.usedBy.joinToString())
         }
         if (reported.isNotEmpty()) {
-            val message = missingMessage(reported)
-            if (mode == MISSING_FAIL) throw GradleException(message)
-            logger.warn(message)
+            problems.warnOrFail(
+                mode == MISSING_FAIL, logger, "missing-classes", "Classes the vendor jars use are missing", missingMessage(reported),
+                "Add the jars that hold them to the vendor folder, or name the packages in vendor.dependencies.ignore."
+            )
         }
         if (optional.isNotEmpty()) {
             logger.lifecycle(
@@ -263,11 +267,14 @@ internal class VendorJarChecks(
                 unknown.take(10).joinToString { it.moduleId } + (if (unknown.size > 10) ", ..." else "") +
                 ". verifyVendorAgainstMaven reads the licences of the published pom.xml; mark the vendor's own jars vendor-private, " +
                 "or add licenses to vendor.checks.off."
-            if (policy.unknown == MISSING_FAIL) throw GradleException(message)
-            logger.warn(message)
+            problems.warnOrFail(
+                policy.unknown == MISSING_FAIL, logger, "license-unknown", "Jars without a declared licence", message,
+                "Run verifyVendorAgainstMaven, or mark the vendor's own jars vendor-private."
+            )
         }
         if (violations.isNotEmpty()) {
-            throw GradleException(
+            problems.fail(
+                "license-rejected", "Jars with a licence the policy does not accept",
                 "Vendor licence policy: ${violations.size} jar(s) have a licence that vendor.licenses.allow / vendor.licenses.deny " +
                     "do not accept:\n" + violations.joinToString("\n") { meta ->
                         "  ${meta.file.name} (${meta.groupId}:${meta.artifactId}:${meta.version}): " +

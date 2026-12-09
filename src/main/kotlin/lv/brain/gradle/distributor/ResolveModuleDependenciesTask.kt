@@ -7,6 +7,9 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.core.VendorProblems
+import org.gradle.api.problems.Problems
+import javax.inject.Inject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import lv.brain.gradle.core.CategoryRule
@@ -44,6 +47,10 @@ import org.gradle.api.tasks.TaskAction
  */
 @CacheableTask
 abstract class ResolveModuleDependenciesTask : DefaultTask() {
+    /** Gradle's Problems API; the checks report their findings there as well. */
+    @get:Inject
+    protected abstract val problemsApi: Problems
+
     /** The directory that holds the vendor jars. */
     @get:Internal
     abstract val vendorDir: DirectoryProperty
@@ -303,7 +310,7 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         val ignoredJars: Set<String> = inventory
             .filter { jarExcludes.excludes(it.file.relativeTo(rootDir).invariantSeparatorsPath) }
             .mapTo(LinkedHashSet()) { it.moduleId }
-        val checks = VendorJarChecks(inventory, ignoredJars, logs.logger(VendorLogs.CHECKS))
+        val checks = VendorJarChecks(inventory, ignoredJars, logs.logger(VendorLogs.CHECKS), VendorProblems(problemsApi))
         checks.reportIdentities(rootDir, defaultOrg.get(), groupRules.get(), identifyRepository.orNull, logs.logger(VendorLogs.IDENTITY))
 
         val cache = JarScanCache(scanCacheDir.orNull?.asFile)

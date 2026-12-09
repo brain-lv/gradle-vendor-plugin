@@ -7,10 +7,12 @@
 
 package lv.brain.gradle.consumer
 
+import lv.brain.gradle.core.VendorProblems
+import org.gradle.api.problems.Problems
+import javax.inject.Inject
 import lv.brain.gradle.core.VendorLayout
 import lv.brain.gradle.core.VendorRepositoryLayout
 import org.gradle.api.DefaultTask
-import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentSelector
@@ -224,6 +226,10 @@ internal object VendorClashDetector {
  */
 @DisableCachingByDefault(because = "Quick check of resolved dependency graphs; only writes a marker file")
 abstract class VerifyVendorClasspathTask : DefaultTask() {
+    /** Gradle's Problems API; the checks report their findings there as well. */
+    @get:Inject
+    protected abstract val problemsApi: Problems
+
     /** The resolved compile classpath of the source set. */
     @get:Input
     abstract val compileGraph: Property<ResolvedComponentResult>
@@ -289,7 +295,11 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
         val ignore = VendorClashDetector.ignoreRegexes(clashIgnore.get())
         val clashes = if (failOnClash.get()) VendorClashDetector.find(requests, ignore) else emptyList()
         if (clashes.isNotEmpty()) {
-            throw GradleException(VendorClashDetector.message(scope.get(), clashes))
+            VendorProblems(problemsApi).fail(
+                "classpath-clash", "A library is on the classpath from the vendor and from Maven",
+                VendorClashDetector.message(scope.get(), clashes),
+                "Exclude one of the two, or list it in vendor.clashIgnore."
+            )
         }
         val duplicates = VendorClashDetector.possibleDuplicates(requests, fileNameIdentity.get(), ignore)
         if (duplicates.isNotEmpty()) logger.warn(VendorClashDetector.duplicateMessage(scope.get(), duplicates))
@@ -297,8 +307,10 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
             val shared = VendorDuplicateClasses.find(runtimeJars.files, vendorRoots.files)
             if (shared.isNotEmpty()) {
                 val message = VendorDuplicateClasses.message(scope.get(), shared)
-                if (duplicateClasses.get() == "fail") throw GradleException(message)
-                logger.warn(message)
+                VendorProblems(problemsApi).warnOrFail(
+                    duplicateClasses.get() == "fail", logger, "duplicate-classes", "Classes on the classpath twice", message,
+                    "Exclude one of the jars, or add duplicateClasses to vendor.checks.off."
+                )
             }
         }
 

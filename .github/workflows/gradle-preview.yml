@@ -1,0 +1,65 @@
+name: Gradle preview
+
+# Runs the integration tests every week on the next Gradle (the release candidate, when there is one, and the nightly),
+# so a change in Gradle that breaks the plugins shows up before it is released.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [release-candidate, nightly]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Download the Gradle ${{ matrix.channel }}
+        id: gradle
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          INFO=$(curl -fsSL "https://services.gradle.org/versions/$CHANNEL")
+          VERSION=$(jq -r '.version // empty' <<<"$INFO")
+          URL=$(jq -r '.downloadUrl // empty' <<<"$INFO")
+          if [ -z "$VERSION" ] || [ -z "$URL" ]; then
+            echo "::notice::There is no Gradle $CHANNEL right now."
+            exit 0
+          fi
+          echo "::notice::Testing on Gradle $VERSION"
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "$URL"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP/gradle"
+          echo "home=$(echo "$RUNNER_TEMP"/gradle/gradle-*)" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Integration tests on Gradle ${{ steps.gradle.outputs.version }}
+        if: steps.gradle.outputs.home != ''
+        env:
+          GRADLE_HOME_UNDER_TEST: ${{ steps.gradle.outputs.home }}
+        run: ./gradlew integrationTestGradle9 "-PintegrationGradleHome9=$GRADLE_HOME_UNDER_TEST" --stacktrace
+
+      - name: Upload test reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-gradle-${{ matrix.channel }}
+          path: build/reports/tests/
+          retention-days: 14
+          if-no-files-found: ignore
