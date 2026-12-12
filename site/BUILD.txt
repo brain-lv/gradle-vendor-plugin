@@ -1,0 +1,1 @@
+Build from the root with `python3 -m pip install --target build/site-lib Markdown==3.8.2 && python3 site/build.py`. Preview with `python3 -m http.server -d build/pages`.
