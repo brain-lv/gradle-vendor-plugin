@@ -46,4 +46,8 @@ for page in pages:
             target = out/link
         if not target.exists():
             raise SystemExit(f'{page}: broken link {link}')
-print(f'Checked {len(pages)} pages')
+for doc in [Path('README.md'), *Path('docs').glob('*.md'), *Path('samples').glob('*/README.md')]:
+    for link in re.findall(r'\]\(([^ )]+)\)', doc.read_text()):
+        if ':' not in link and not (doc.parent/link.split('#')[0]).exists():
+            raise SystemExit(f'{doc}: broken link {link}')
+print(f'Checked {len(pages)} pages and local Markdown paths')

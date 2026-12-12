@@ -17,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: python3 -m pip install --target build/site-lib Markdown==3.8.2
+      - run: python3 benchmarks/render.py && git diff --exit-code
       - run: python3 site/build.py
       - uses: actions/upload-pages-artifact@v3
         with:
