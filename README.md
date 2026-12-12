@@ -137,7 +137,18 @@ vendor.strict=true
 [Methodology](site/benchmarks.md) and [runner](benchmarks/run.py). Local ZIP timings include verification.
 
 <!-- timings -->
+
+| SDK | Compile flat / filtered | Package clean / repeat (s) | Bundle clean / repeat (s) |
+|---|---|---|---|
+| 10 | 10 / 1 | 9.266 / 5.173 | 15.810 / 5.595 |
+| 100 | 100 / 1 | 10.345 / 5.295 | 16.771 / 6.029 |
+| 200 | 200 / 1 | 11.549 / 6.272 | 19.578 / 5.962 |
+
 <!-- /timings -->
+
+On this busy machine, the filtered bundle reduced the compile classpath
+and took longer to build clean than fileTree. The fixture exposes one API
+class. [Full measurements and limitations](site/benchmarks.md).
 
 ## Choosing a dependency source
 

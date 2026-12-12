@@ -41,6 +41,18 @@ replace the directory with `implementation(vendor.bundle("client"))`.
 Use vendor.compilePackages to select the API. Compare the runtime report
 before rolling this out across applications.
 
+Median seconds across five runs on a busy local machine
+
+<!-- timings -->
+
+| SDK | Compile flat / filtered | Package clean / repeat (s) | Bundle clean / repeat (s) |
+|---|---|---|---|
+| 10 | 10 / 1 | 9.266 / 5.173 | 15.810 / 5.595 |
+| 100 | 100 / 1 | 10.345 / 5.295 | 16.771 / 6.029 |
+| 200 | 200 / 1 | 11.549 / 6.272 | 19.578 / 5.962 |
+
+<!-- /timings -->
+
 [Measured table and methodology](../site/benchmarks.md)
 
 The benchmark uses synthetic JARs with POMs. It cannot predict how long
