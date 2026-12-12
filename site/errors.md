@@ -16,3 +16,16 @@ a redacted screenshot. Check paths, package names and customer data first.
 - **Unsafe ZIP transport.** Change vendor.url to HTTPS.
 - **Patch already applied.** Compare the upstream change and retire the
   redundant step after checking the next delivery.
+
+## An upgrade that includes a local fix
+
+The patched sample produced this diagnostic on its simulated upgrade.
+
+```text
+Vendor patch step 1 of 3 failed: 001-timeout.patch
+The change of this hunk is already in the file, at line 1:
+```
+
+[Repeat the exercise]($repo/tree/main/samples/03-patched) and compare the
+timeout in the delivery with the first patch. Keep the replacement and
+deletion steps until their changes have landed upstream too.

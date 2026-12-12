@@ -152,7 +152,7 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 #end
 </div>
 <p class="muted foot">Written by vendorReport from module-dependencies.json. &darr; dependencies, &uarr; jars that use it.
-If this report saved you time, <a href="https://github.com/brain-lv/gradle-vendor-plugin#support-this-project">support maintenance</a>.</p>
+If this report saved you time, see “Support this project” in the plugin README.</p>
 </main>
 <script>
 #[[
