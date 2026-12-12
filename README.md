@@ -116,7 +116,7 @@ in vendor.local.properties prints its digest. [Migration and fixes](docs/consume
 | Java | Incompatible target | Gradle rejects incompatible variants, review vendor.jvmVersion |
 | Module path | Split packages, duplicate names | Warn, strict fails |
 | Clashes | Conflicting module versions or duplicate classes | Version mismatch fails with clash check active, duplicate classes warn or fail in strict mode |
-| CycloneDX SBOM | Inventory for review | Generated with ZIP, no policy gate |
+| [CycloneDX](https://cyclonedx.org/) [software bill of materials (SBOM)](https://cyclonedx.org/capabilities/sbom/) | Inventory for review | Generated with ZIP, no policy gate |
 | Checksum and signature | Damaged or substituted ZIP | SHA-256 written automatically, optional signing, failed verification blocks unpacking |
 
 Distributor policy for CI
@@ -138,17 +138,18 @@ vendor.strict=true
 
 <!-- timings -->
 
-| SDK | Compile flat / filtered | Package clean / repeat (s) | Bundle clean / repeat (s) |
-|---|---|---|---|
-| 10 | 10 / 1 | 9.266 / 5.173 | 15.810 / 5.595 |
-| 100 | 100 / 1 | 10.345 / 5.295 | 16.771 / 6.029 |
-| 200 | 200 / 1 | 11.549 / 6.272 | 19.578 / 5.962 |
+| SDK | Flat clean (s) | Bundle clean (s) | Flat repeat (s) | Bundle repeat (s) |
+| --- | --- | --- | --- | --- |
+| 10 | 1.76 | 4.22 | 1.61 | 1.73 |
+| 100 | 1.81 | 5.17 | 1.65 | 1.71 |
+| 200 | 2.02 | 6.19 | 1.68 | 1.68 |
+
 
 <!-- /timings -->
 
-On this busy machine, the filtered bundle reduced the compile classpath
-and took longer to build clean than fileTree. The fixture exposes one API
-class. [Full measurements and limitations](site/benchmarks.md).
+The app directly uses half of each SDK. The bundle keeps the full runtime
+while limiting the compile classpath. [Read the timings and limitations](site/benchmarks.md)
+or [see why teams adopt it](site/why.md).
 
 ## Choosing a dependency source
 

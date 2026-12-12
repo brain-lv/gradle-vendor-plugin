@@ -41,15 +41,16 @@ replace the directory with `implementation(vendor.bundle("client"))`.
 Use vendor.compilePackages to select the API. Compare the runtime report
 before rolling this out across applications.
 
-Median seconds across five runs on a busy local machine
+Median seconds across 15 builds per size with half the SDK in use
 
 <!-- timings -->
 
-| SDK | Compile flat / filtered | Package clean / repeat (s) | Bundle clean / repeat (s) |
-|---|---|---|---|
-| 10 | 10 / 1 | 9.266 / 5.173 | 15.810 / 5.595 |
-| 100 | 100 / 1 | 10.345 / 5.295 | 16.771 / 6.029 |
-| 200 | 200 / 1 | 11.549 / 6.272 | 19.578 / 5.962 |
+| SDK | Flat clean (s) | Bundle clean (s) | Flat repeat (s) | Bundle repeat (s) |
+| --- | --- | --- | --- | --- |
+| 10 | 1.76 | 4.22 | 1.61 | 1.73 |
+| 100 | 1.81 | 5.17 | 1.65 | 1.71 |
+| 200 | 2.02 | 6.19 | 1.68 | 1.68 |
+
 
 <!-- /timings -->
 
@@ -73,7 +74,7 @@ accepting a new SDK. https://brain-lv.github.io/gradle-vendor-plugin/demo.html
 
 How do you review changes in proprietary SDK folders? I maintain these
 [plugins](https://github.com/brain-lv/gradle-vendor-plugin). The enterprise
-sample separates compile and runtime JARs and produces a CycloneDX inventory.
+sample separates compile and runtime JARs and produces a [CycloneDX](https://cyclonedx.org/) [software bill of materials (SBOM)](https://cyclonedx.org/capabilities/sbom/).
 I’d particularly like feedback on configuration cache and Isolated Projects.
 
 ## Kotlin Slack #gradle

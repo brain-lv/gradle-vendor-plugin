@@ -36,8 +36,8 @@ class Delivery(http.server.BaseHTTPRequestHandler):
             self.server.downloaded = True
 
 
-def measure(n):
-    folder = root/'build/measure'/str(n)
+def measure(n, position):
+    folder = root/'build/half'/str(n)/position
     app = folder/'plugin'
     archive = folder/'sdk/build/distributions/vendor-sdk-1.0.zip'
     digest = Path(str(archive)+'.sha256').read_text().split()[0]
@@ -63,7 +63,7 @@ vendor.url=http://127.0.0.1:{server.server_port}/{archive.name}
                     start = time.perf_counter()
                     output = gradle(app,'measure','--no-build-cache','--max-workers=2')
                     times.append(round(time.perf_counter()-start,3))
-                    if not server.downloaded or f'COUNTS=1/{n}' not in output:
+                    if not server.downloaded or f'COUNTS={n//2}/{n}' not in output:
                         raise RuntimeError('Expected a fresh GET and a filtered classpath')
                 finally:
                     server.shutdown()
@@ -74,6 +74,9 @@ vendor.url=http://127.0.0.1:{server.server_port}/{archive.name}
 
 results = {}
 for size in [10,100,200]:
-    results[size] = measure(size)
-    Path('benchmarks/download.json').write_text(json.dumps(results,indent=2)+'\n')
-    print(size,statistics.median(results[size]),flush=True)
+    results[size] = {}
+    for position in ['beginning','middle','end']:
+        times = measure(size,position)
+        results[size][position] = times
+        Path('benchmarks/download.json').write_text(json.dumps(results,indent=2)+'\n')
+        print(size,position,statistics.median(times),flush=True)

@@ -1,29 +1,34 @@
-| SDK | Operation | Median seconds | Compile/runtime |
-|---|---|---|---|
-| 10 | package clean | 9.266 | — |
-| 10 | package repeat | 5.173 | — |
-| 10 | flat clean | 5.459 | 10/10 |
-| 10 | flat repeat | 5.439 | 10/10 |
-| 10 | manual clean | 5.412 | 1/10 |
-| 10 | manual repeat | 5.588 | 1/10 |
-| 10 | plugin clean | 15.810 | 1/10 |
-| 10 | plugin repeat | 5.595 | 1/10 |
-| 10 | switch | 8.767 | — |
-| 100 | package clean | 10.345 | — |
-| 100 | package repeat | 5.295 | — |
-| 100 | flat clean | 6.597 | 100/100 |
-| 100 | flat repeat | 5.983 | 100/100 |
-| 100 | manual clean | 5.779 | 1/100 |
-| 100 | manual repeat | 6.037 | 1/100 |
-| 100 | plugin clean | 16.771 | 1/100 |
-| 100 | plugin repeat | 6.029 | 1/100 |
-| 100 | switch | 10.021 | — |
-| 200 | package clean | 11.549 | — |
-| 200 | package repeat | 6.272 | — |
-| 200 | flat clean | 6.482 | 200/200 |
-| 200 | flat repeat | 5.895 | 200/200 |
-| 200 | manual clean | 6.204 | 1/200 |
-| 200 | manual repeat | 5.784 | 1/200 |
-| 200 | plugin clean | 19.578 | 1/200 |
-| 200 | plugin repeat | 5.962 | 1/200 |
-| 200 | switch | 11.553 | — |
+# Median seconds by SDK and workload
+
+| SDK | Operation | Beginning | Middle | End | All runs |
+| --- | --- | --- | --- | --- | --- |
+| 10 | package clean | 2.408 | 2.871 | 2.655 | 2.655 |
+| 10 | package repeat | 1.599 | 2.190 | 1.833 | 1.849 |
+| 10 | flat clean | 1.634 | 1.885 | 2.081 | 1.764 |
+| 10 | flat repeat | 1.487 | 1.815 | 1.614 | 1.614 |
+| 10 | manual clean | 1.567 | 1.911 | 1.787 | 1.787 |
+| 10 | manual repeat | 1.496 | 1.741 | 1.868 | 1.741 |
+| 10 | plugin clean | 3.884 | 4.538 | 4.393 | 4.221 |
+| 10 | plugin repeat | 1.736 | 1.733 | 1.704 | 1.733 |
+| 10 | switch | 2.383 | 2.999 | 2.328 | 2.387 |
+| 10 | download | 7.415 | 2.745 | 2.647 | 2.784 |
+| 100 | package clean | 3.249 | 3.243 | 4.442 | 3.347 |
+| 100 | package repeat | 1.745 | 1.780 | 1.970 | 1.780 |
+| 100 | flat clean | 1.773 | 1.811 | 2.233 | 1.814 |
+| 100 | flat repeat | 1.457 | 1.685 | 1.751 | 1.650 |
+| 100 | manual clean | 1.839 | 2.102 | 1.918 | 1.918 |
+| 100 | manual repeat | 1.598 | 1.963 | 1.684 | 1.689 |
+| 100 | plugin clean | 4.494 | 5.170 | 5.956 | 5.170 |
+| 100 | plugin repeat | 1.702 | 1.802 | 1.826 | 1.705 |
+| 100 | switch | 3.227 | 3.101 | 3.786 | 3.428 |
+| 100 | download | 3.822 | 7.243 | 5.333 | 5.333 |
+| 200 | package clean | 4.430 | 3.843 | 4.732 | 4.599 |
+| 200 | package repeat | 1.696 | 1.631 | 2.017 | 1.809 |
+| 200 | flat clean | 1.783 | 1.919 | 2.549 | 2.015 |
+| 200 | flat repeat | 1.628 | 1.676 | 1.824 | 1.676 |
+| 200 | manual clean | 1.868 | 1.882 | 2.197 | 1.974 |
+| 200 | manual repeat | 1.600 | 1.685 | 2.188 | 1.755 |
+| 200 | plugin clean | 6.012 | 5.765 | 7.277 | 6.187 |
+| 200 | plugin repeat | 1.657 | 1.559 | 2.052 | 1.680 |
+| 200 | switch | 4.244 | 3.834 | 4.923 | 4.103 |
+| 200 | download | 4.770 | 4.874 | 6.548 | 4.975 |
