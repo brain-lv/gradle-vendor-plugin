@@ -41,7 +41,7 @@ spotless {
     }
 }
 group = "lv.brain"
-version = "4.1.0"
+version = "4.1.1"
 
 repositories {
     mavenCentral()
@@ -92,12 +92,14 @@ val velocityDefaults = tasks.register<Sync>("relocateVelocityDefaults") {
     group = "build"
     description = "Copies Velocity's default settings with the class names of the shaded Velocity."
     val velocityJar = configurations.runtimeClasspath.map { classpath -> classpath.filter { it.name.startsWith("velocity-engine-core-") } }
+    // plain local values: a lambda that read the script's own vals would drag the script object into the configuration cache
+    val velocityPackage = "$shadedPackage.velocity"
+    val lang3Package = "$shadedPackage.commons.lang3"
+    val velocityPath = "${shadedPackage.replace('.', '/')}/velocity/"
     from(velocityJar.map { files -> zipTree(files.singleFile) }) {
         include("org/apache/velocity/runtime/defaults/*.properties")
-        filter { line ->
-            line.replace("org.apache.velocity", "$shadedPackage.velocity").replace("org.apache.commons.lang3", "$shadedPackage.commons.lang3")
-        }
-        eachFile { path = path.replace("org/apache/velocity/", "${shadedPackage.replace('.', '/')}/velocity/") }
+        filter { line -> line.replace("org.apache.velocity", velocityPackage).replace("org.apache.commons.lang3", lang3Package) }
+        eachFile { path = path.replace("org/apache/velocity/", velocityPath) }
     }
     includeEmptyDirs = false
     into(layout.buildDirectory.dir("generated/velocity-defaults"))
@@ -181,7 +183,8 @@ tasks.pluginUnderTestMetadata {
 }
 
 tasks.test {
-    val floor = kotlinStdlibFloor
+    // a file collection, not the configuration itself: the configuration cache cannot store a Configuration
+    val floor = files(kotlinStdlibFloor)
     val mainClasses = sourceSets["main"].output.classesDirs
     inputs.files(floor).withPropertyName("kotlinStdlibFloor")
     jvmArgumentProviders += CommandLineArgumentProvider {
@@ -261,12 +264,14 @@ gradlePlugin {
                 "every JAR, works out the dependencies between them from poms and bytecode, groups them into bundles " +
                 "and packages one versioned ZIP with a ready-made repository. Checks the delivery before it ships: " +
                 "missing classes, licences, Maven Central hashes, Java versions and module path problems, with an " +
-                "SBOM, checksum, optional signature and an HTML report. A replacement for flatDir and fileTree(\"libs\")."
-            tags.set(listOf("dependencies", "dependency-management", "flatdir", "local-jars", "vendor", "sdk", "repository", "sbom"))
+                "SBOM, checksum, optional signature and an HTML report. A replacement for flatDir and fileTree(\"libs\"). " +
+                "Works with the configuration cache and Isolated Projects."
+            tags.set(listOf("dependencies", "dependency-management", "flatdir", "local-jars", "vendor", "sdk", "repository", "sbom", "isolated-projects"))
             implementationClass = "lv.brain.gradle.distributor.VendorDistributorSettingsPlugin"
             compatibility {
                 features {
                     configurationCache = true
+                    isolatedProjects = true
                 }
             }
         }
@@ -283,6 +288,7 @@ gradlePlugin {
             compatibility {
                 features {
                     configurationCache = true
+                    isolatedProjects = true
                 }
             }
         }
@@ -293,12 +299,13 @@ gradlePlugin {
                 "inside JARs), folders with replacement files and classes, and lists of files to remove. Explains a " +
                 "failing step with its cause and fix, shows which steps are still needed after a vendor upgrade, and " +
                 "turns edits in a workspace into new steps. Cacheable; used by lv.brain.vendor-distributor with " +
-                "vendor.patcher=true or on its own."
-            tags.set(listOf("patch", "diff", "hotfix", "vendor", "jar", "local-jars"))
+                "vendor.patcher=true or on its own. Works with the configuration cache and Isolated Projects."
+            tags.set(listOf("patch", "diff", "hotfix", "vendor", "jar", "local-jars", "isolated-projects"))
             implementationClass = "lv.brain.gradle.patcher.VendorPatcherPlugin"
             compatibility {
                 features {
                     configurationCache = true
+                    isolatedProjects = true
                 }
             }
         }
@@ -313,6 +320,7 @@ gradlePlugin {
             compatibility {
                 features {
                     configurationCache = true
+                    isolatedProjects = true
                 }
             }
         }
@@ -352,8 +360,6 @@ signing {
     val signingKeyId = providers.environmentVariable("GRADLE_PUBLISH_SIGNING_KEY_ID").orNull
     val signingPassword = providers.environmentVariable("GRADLE_PUBLISH_SIGNING_SECRET").orNull
 
-    isRequired = false
-
     if (!signingKey.isNullOrBlank() && !signingPassword.isNullOrBlank()) {
         useInMemoryPgpKeys(signingKeyId, signingKey, signingPassword)
     }
@@ -361,14 +367,13 @@ signing {
     sign(publishing.publications)
 }
 
-gradle.taskGraph.whenReady {
-    val isPublishingToPortal = allTasks.any { it.name == "publishPlugins" }
+// Signing is required only when the plugins go to the Plugin Portal. The requested task names say so; reading the task
+// graph instead would break Isolated Projects, which forbids a project to look at tasks of other builds.
+val isPublishingToPortal = gradle.startParameter.taskNames.any { it == "publishPlugins" || it.endsWith(":publishPlugins") }
 
-    extensions.configure<SigningExtension> {
-        isRequired = isPublishingToPortal
-    }
+signing.isRequired = isPublishingToPortal
 
-    tasks.withType<Sign>().configureEach {
-        onlyIf { isPublishingToPortal }
-    }
+tasks.withType<Sign>().configureEach {
+    val publishing = isPublishingToPortal // a local copy, so the lambda does not keep the script object
+    onlyIf("signing is needed only when publishing to the Plugin Portal") { publishing }
 }

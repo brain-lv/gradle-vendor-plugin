@@ -12,7 +12,7 @@
 
 ```
 
-The tests cover the Groovy and Kotlin DSL, Isolated Projects and the configuration cache, and the integration tests run on pinned Gradle versions: 8.11.1, the oldest the README promises, and the latest Gradle 8 and 9 (currently 8.14.6 and 9.9.2). Raise the 8.11.1 pin only together with the minimum in the README and in `GradleSupport`. A Gradle deprecation warning fails these runs.
+This build itself runs with Isolated Projects, which also turns on the configuration cache (`gradle.properties`); keep `build.gradle.kts` free of cross-project access and of lambdas that capture script values. The SonarQube plugin does not support it yet: `sonar` runs, but its configuration cache entry is discarded. The tests cover the Groovy and Kotlin DSL, Isolated Projects for all three plugins and the configuration cache, and the integration tests run on pinned Gradle versions: 8.11.1, the oldest the README promises, and the latest Gradle 8 and 9 (currently 8.14.6 and 9.9.2). Raise the 8.11.1 pin only together with the minimum in the README and in `GradleSupport`. A Gradle deprecation warning fails these runs.
 
 ```
 ./gradlew integrationTestGradle9 -PintegrationGradle9=9.9.2            another version (same for integrationGradle8 and integrationGradleMin)

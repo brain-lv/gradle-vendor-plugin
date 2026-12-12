@@ -212,6 +212,22 @@ object IvyRepositoryGenerator {
             ?: if (module.compile) module.dependsOn.filter { it.moduleId in compileIds } else module.dependsOn
         val apiDepsJson = renderDependenciesJson(apiDeps.map { Triple(it.groupId, it.artifactId, it.version) })
         val jvm = jvmAttribute(module.javaVersion)
+        // With a slim compile jar, a second api variant carries the original jar. Gradle only picks it when the
+        // consumer asks for it (IDE sync), so IntelliJ sees one jar per module instead of the slim and the full one.
+        val fullApiVariant = if (compileLogicalName == runtimeLogicalName) "" else """
+                {
+                  "name": "${VendorRepositoryLayout.FULL_API_VARIANT}",
+                  "attributes": {
+                    "org.gradle.category": "library",
+                    "org.gradle.libraryelements": "jar",
+                    "org.gradle.usage": "java-api",
+                    "${VendorRepositoryLayout.CLASSES_ATTRIBUTE}": "${VendorRepositoryLayout.CLASSES_FULL}"$jvm
+                  },
+                  "files": [
+                    { "name": "${json(runtimeLogicalName)}", "url": "${json(relativeRuntimeUrl)}" }
+                  ],
+                  "dependencies": $apiDepsJson
+                },"""
 
         File(moduleDir, "${module.artifactId}-${module.version}.module").writeText(
             """
@@ -234,7 +250,7 @@ object IvyRepositoryGenerator {
                     { "name": "${json(compileLogicalName)}", "url": "${json(compileRelativeUrl)}" }
                   ],
                   "dependencies": $apiDepsJson
-                },
+                },$fullApiVariant
                 {
                   "name": "runtimeElements",
                   "attributes": {

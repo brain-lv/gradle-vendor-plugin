@@ -47,10 +47,26 @@ val downloadOpenSourceJars = tasks.register<Sync>("downloadOpenSourceJars") {
     into(layout.projectDirectory.dir("acme-platform/lib"))
 }
 
+// The vendor's own jar, taken through a project dependency: with Isolated Projects a project may not read the tasks of
+// another project (project(":acme-core").tasks).
+val vendorCode = configurations.create("vendorCode") {
+    isTransitive = false
+    isCanBeConsumed = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+    }
+}
+
+dependencies {
+    add("vendorCode", project(":acme-core"))
+}
+
 val copyVendorJars = tasks.register<Sync>("copyVendorJars") {
     group = "vendor sample"
     description = "Puts the vendor's own jar into acme-platform/modules."
-    from(project(":acme-core").tasks.named("jar"))
+    from(vendorCode)
     into(layout.projectDirectory.dir("acme-platform/modules"))
 }
 

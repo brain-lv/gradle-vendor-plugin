@@ -403,11 +403,17 @@ A consumer only accepts distributions with the repository layout of its own plug
 
 ## API-only jars (`vendor.slimJars`)
 
-With `vendor.slimJars=true` the distributor also builds a `-slim.jar` of every compile jar: the same classes and signatures without method bodies and private members. Consumers compile against these and run with the full jars.
+With `vendor.slimJars=true` the distributor also builds a `-slim.jar` of every compile jar: the same classes and signatures without private members and static initializers, and with every method body replaced by `throw new UnsupportedOperationException("Compile-only stub from a vendor slim jar (vendor.slimJars): put the original vendor jar on the runtime classpath")`. Consumers compile against these and run with the full jars; if a slim jar ever reaches a runtime classpath, that message says so instead of a wrong result.
 
-A slim jar has no `META-INF/services/` files, so compilers do not find annotation processors, compiler plugins or Groovy AST transformations in it: their classes cannot run without method bodies (`Absent Code attribute in method that is not native or abstract`). To run an annotation processor of a vendor jar, put the full jar on the processor path, for example `annotationProcessor files("<path to the jar>")`.
+A slim jar has no `META-INF/services/` files, so compilers do not find annotation processors, compiler plugins or Groovy AST transformations in it: their classes cannot run from a slim jar. To run an annotation processor of a vendor jar, put the full jar on the processor path, for example `annotationProcessor files("<path to the jar>")`.
 
-The gain is small in most builds: `javac` only reads the classes your code uses, and Gradle reads a vendor jar once and remembers it. It helps most with very large jars on slow disks. The downside is in the IDE: IntelliJ IDEA shows the compile classpath, so navigating into vendor code shows signatures without bodies. Use `vendor.compilePackages` for a small compile classpath; switch on `vendor.slimJars` only when you measure a gain.
+The gain is small in most builds: `javac` only reads the classes your code uses, and Gradle reads a vendor jar once and remembers it. It helps most with very large jars on slow disks. Use `vendor.compilePackages` for a small compile classpath; switch on `vendor.slimJars` only when you measure a gain.
+
+### Slim jars in IntelliJ IDEA
+
+IntelliJ IDEA (and Android Studio) import a jar that is only on the compile classpath with the *Provided* scope, and they put Provided jars on the classpath of the tests they run themselves. With slim jars a test run by the IDE would then see both the slim and the original jar, and fail with the `UnsupportedOperationException` of the slim jar (distributions from distributor 4.1.0 and older: `java.lang.ClassFormatError: Absent Code attribute in method that is not native or abstract`).
+
+So every module with a slim jar also has a second api variant, `vendorFullApiElements`, with the original jar, the same dependencies and the attribute `lv.brain.vendor.classes=full`. Gradle only selects it when it is asked for. The consumer asks for it while the IDE syncs (the IDE sets the system property `idea.sync.active=true`), so the IDE sees one, complete jar per module, still limited to the compile jars of `vendor.compilePackages`, and navigating into vendor code shows the method bodies. Command-line and CI builds keep compiling against the slim jars, and their configuration cache entries are not affected. `vendor.ideFullJars=false` in the consumer turns this off. Distributions from distributor 4.1.0 and older have no such variant: rebuild them with the current distributor, or let Gradle run the tests (*Settings, Build Tools, Gradle, Run tests using: Gradle*).
 
 To see what Gradle compiles against:
 

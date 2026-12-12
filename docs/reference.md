@@ -126,6 +126,7 @@ Categories of `category(...)` come before those of the files.
 | `vendor.localDir` | `VENDOR_LOCAL_DIR` | — | Local unpacked directory override (skips ZIP extraction). |
 | `vendor.clashCheck` | — | `auto` | `auto` checks when the distribution has runtime-only jars, `true` always, `false` never. See "Vendor jars that clash with your own dependencies". |
 | `vendor.clashIgnore` | — | — | Comma-separated `group:artifact` patterns (`*` is a wildcard) that the clash check skips. |
+| `vendor.ideFullJars` | — | `true` | With slim jars, an IntelliJ IDEA or Android Studio sync gets the original jars for compiling, so tests the IDE runs itself do not load bodiless classes. See [Slim jars in IntelliJ IDEA](distributor.md#slim-jars-in-intellij-idea). |
 | `vendor.sha256` | `VENDOR_SHA256` | — | The SHA-256 the distribution ZIP must have; checked before it is unpacked. |
 | `vendor.signing.publicKey` | `VENDOR_SIGNING_PUBLIC_KEY` | — | The public key (file path or one-line base64) whose signature the ZIP must carry. |
 | `vendor.distributions` | — | — | Names of further distributions, each configured with `vendor.<name>.<key>`. See [Several vendor distributions in one build](consumer.md#several-vendor-distributions-in-one-build). |

@@ -7,6 +7,7 @@
 
 package lv.brain.gradle.dsl
 
+import lv.brain.gradle.consumer.VendorIdeSync
 import lv.brain.gradle.support.Dep
 import lv.brain.gradle.support.DemoSdk
 import lv.brain.gradle.support.DistributorSettings
@@ -60,6 +61,16 @@ abstract class PipelineIntegrationTest(dsl: Dsl) : PluginTestBase(dsl) {
             listOf("com.demo.client.Api", "org.leak.Leak", "org.lite.Util").forEach {
                 assertTrue("LOADED $it" in first, why("$it was not loaded at run time:\n$first"))
             }
+
+            // an IDE sync gets the original jars for compiling, so IntelliJ does not put the slim ones on its test classpath
+            val sync = gradle(appDir, "printClasspaths", "-D${VendorIdeSync.SYNC_PROPERTY}=true").output
+            assertEquals(
+                listOf("demo-client-1.0.0.jar", "demo-server-1.0.0.jar", "leak-1.0.0.jar"),
+                classpath(sync, "COMPILE"), why("compile classpath of an IDE sync")
+            )
+            assertEquals(classpath(first, "RUNTIME"), classpath(sync, "RUNTIME"), why("runtime classpath of an IDE sync"))
+            val optedOut = gradle(appDir, "printClasspaths", "-D${VendorIdeSync.SYNC_PROPERTY}=true", "-Pvendor.ideFullJars=false").output
+            assertEquals(classpath(first, "COMPILE"), classpath(optedOut, "COMPILE"), why("vendor.ideFullJars=false"))
 
             val requestsAfterFirstBuild = server.requests.size
             gradle(appDir, "runApp")

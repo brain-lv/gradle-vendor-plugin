@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * Both plugins with Isolated Projects switched on. Gradle then fails the build for every project that reads or changes
+ * All three plugins (distributor, consumer, patcher) with Isolated Projects switched on. Gradle then fails the build for every project that reads or changes
  * another project (`allprojects`, `subprojects`, `rootProject.tasks`, ...) and for every callback that is not isolated,
  * so a plain successful build is the proof; the second run proves that the configuration cache entry is reusable, which is
  * what Isolated Projects is for. A build with several projects is used, because a build with one project has nothing to
@@ -192,6 +192,99 @@ abstract class IsolatedProjectsTest(dsl: Dsl) : PluginTestBase(dsl) {
             classpathOf(result.output, "COMPILE"), why("root project, which applies the plugin in its own script")
         )
         assertEquals(3, printed(result.output, "service", "COMPILE").size, why(result.output))
+    }
+
+    @Test
+    fun `an IDE sync gets the original jars under isolated projects and keeps its own configuration cache entry`() {
+        createSdk(compileSplit)
+        gradle(sdkDir, "generateVendorIvyRepo")
+        createApp(emptyList(), includes = listOf("service", "worker"))
+        writeSubproject("service", "lv.brain.vendor.bundle:server:2026.1.0")
+        writeSubproject("worker", "lv.brain.vendor.bundle:client:2026.1.0")
+        val tasks = arrayOf("service:printClasspaths", "worker:printClasspaths", isolated)
+        val sync = "-D${lv.brain.gradle.consumer.VendorIdeSync.SYNC_PROPERTY}=true"
+
+        val build = gradle(appDir, *tasks)
+        val synced = gradle(appDir, *tasks, sync)
+
+        assertTrue("Reusing configuration cache" !in synced.output, why("the sync reused the entry of a normal build:\n${synced.output}"))
+        assertEquals(
+            listOf("demo-client-1.0.0.jar", "demo-server-1.0.0.jar", "leak-1.0.0.jar"),
+            printed(synced.output, "service", "COMPILE"), why("compile classpath of service in an IDE sync")
+        )
+        assertEquals(listOf("demo-client-1.0.0.jar", "leak-1.0.0.jar"), printed(synced.output, "worker", "COMPILE"), why("worker in an IDE sync"))
+        assertEquals(printed(build.output, "service", "RUNTIME"), printed(synced.output, "service", "RUNTIME"), why("runtime classpath in an IDE sync"))
+
+        val syncedAgain = gradle(appDir, *tasks, sync)
+        assertTrue("Reusing configuration cache" in syncedAgain.output, why(syncedAgain.output))
+        assertEquals(printed(synced.output, "service", "COMPILE"), printed(syncedAgain.output, "service", "COMPILE"), why("sync, from the cache"))
+        val buildAgain = gradle(appDir, *tasks)
+        assertEquals(printed(build.output, "service", "COMPILE"), printed(buildAgain.output, "service", "COMPILE"), why("a normal build after a sync"))
+    }
+
+    // ---- patcher ----
+
+    private val patchedJar = "client/lib/config-1.0.0.jar"
+
+    private fun writeConfigJarAndPatch(root: File) {
+        lv.brain.gradle.support.SyntheticJars.write(
+            File(root, "vendor/$patchedJar"), mapOf("META-INF/app.properties" to "name=demo\ntimeout=30\n".toByteArray())
+        )
+        File(root, "internal-patches/001-timeout.patch").apply { parentFile.mkdirs() }.writeText(
+            """
+            --- a/$patchedJar!/META-INF/app.properties
+            +++ b/$patchedJar!/META-INF/app.properties
+            @@ -1,2 +1,2 @@
+             name=demo
+            -timeout=30
+            +timeout=60
+            """.trimIndent() + "\n"
+        )
+    }
+
+    private fun entryOf(jar: ByteArray): String = java.util.zip.ZipInputStream(jar.inputStream()).use { zip ->
+        generateSequence { zip.nextEntry }.first { it.name == "META-INF/app.properties" }
+        zip.readBytes().decodeToString()
+    }
+
+    @Test
+    fun `the patcher applied by a distributor with several projects works under isolated projects`() {
+        createSdk(DistributorSettings(categories = categories), "vendor.patcher=true")
+        writeConfigJarAndPatch(sdkDir)
+        File(sdkDir, "extra").mkdirs()
+        File(sdkDir, dsl.settingsFile).appendText(if (dsl == Dsl.GROOVY) "\ninclude 'extra'\n" else "\ninclude(\"extra\")\n")
+
+        val first = gradle(sdkDir, "packageVendorDistribution", "vendorPatchStatus", isolated)
+        assertTrue("Configuration cache entry stored" in first.output, why(first.output))
+        assertEquals("name=demo\ntimeout=60\n", entryOf(distribution().getValue(patchedJar)), why("the distribution carries the patched jar"))
+
+        gradle(sdkDir, "packageVendorDistribution", "vendorPatchStatus", isolated)
+        val third = gradle(sdkDir, "packageVendorDistribution", "vendorPatchStatus", isolated)
+        assertTrue("Reusing configuration cache" in third.output, why(third.output))
+    }
+
+    @Test
+    fun `the standalone patcher in one project of a build works under isolated projects`() {
+        val root = File(tmp, "patched-build")
+        val project = File(root, "patched")
+        writeConfigJarAndPatch(project)
+        File(root, dsl.settingsFile).writeText(
+            if (dsl == Dsl.GROOVY) "rootProject.name = 'root'\ninclude 'patched', 'other'\n"
+            else "rootProject.name = \"root\"\ninclude(\"patched\", \"other\")\n"
+        )
+        File(project, dsl.buildFile).writeText(
+            if (dsl == Dsl.GROOVY) "plugins { id 'lv.brain.vendor-patcher' }\n" else "plugins { id(\"lv.brain.vendor-patcher\") }\n"
+        )
+        File(root, "other").mkdirs()
+
+        val first = gradle(root, ":patched:applyVendorPatches", ":patched:vendorPatchStatus", isolated)
+        assertTrue("Configuration cache entry stored" in first.output, why(first.output))
+        val patched = File(project, "build/vendor-patched/vendor/$patchedJar")
+        assertEquals("name=demo\ntimeout=60\n", entryOf(patched.readBytes()), why(first.output))
+
+        gradle(root, ":patched:applyVendorPatches", ":patched:vendorPatchStatus", isolated)
+        val third = gradle(root, ":patched:applyVendorPatches", ":patched:vendorPatchStatus", isolated)
+        assertTrue("Reusing configuration cache" in third.output, why(third.output))
     }
 
     private fun classpathOf(output: String, prefix: String): List<String> =

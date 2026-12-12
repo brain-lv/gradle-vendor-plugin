@@ -203,6 +203,7 @@ class VendorPluginEndToEndTest {
 
             var privateMembersFound = 0
             var methodBodiesFound = 0
+            var stubBodiesFound = 0
             var publicMethodsFound = 0
 
             reader.accept(object : ClassVisitor(Opcodes.ASM9) {
@@ -224,12 +225,17 @@ class VendorPluginEndToEndTest {
                         override fun visitCode() {
                             methodBodiesFound++
                         }
+
+                        override fun visitLdcInsn(value: Any?) {
+                            if (value == lv.brain.gradle.distributor.SlimJarGenerator.STUB_MESSAGE) stubBodiesFound++
+                        }
                     }
                 }
             }, 0)
 
             assertEquals(0, privateMembersFound, "All private fields and methods must be stripped from slim JAR")
-            assertEquals(0, methodBodiesFound, "All method bodies (Code attributes) must be stripped from slim JAR")
+            assertTrue(methodBodiesFound > 0, "The methods of a slim JAR have stub bodies")
+            assertEquals(methodBodiesFound, stubBodiesFound, "Every method body of a slim JAR only throws the compile-only stub exception")
             assertTrue(publicMethodsFound > 10, "Public API methods must remain intact in slim JAR")
         }
     }

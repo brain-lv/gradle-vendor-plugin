@@ -15,6 +15,10 @@ source of this repository.
 ./gradlew -p samples/vendor-sdk verifyVendorAgainstMaven   # compares the jars with Maven Central
 ```
 
+Both builds run with Isolated Projects (`gradle.properties`), which also turns on the configuration cache, so they show
+what a build needs for it: `vendor-sdk` takes the jar of its `acme-core` project through a project dependency instead
+of reading that project's tasks, and every project declares its own dependencies.
+
 Is the published plugin reachable, for example through a JFrog Artifactory remote of `https://plugins.gradle.org/m2/`?
 
 ```bash
