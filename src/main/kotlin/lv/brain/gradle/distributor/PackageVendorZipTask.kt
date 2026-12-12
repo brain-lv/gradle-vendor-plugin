@@ -169,9 +169,12 @@ abstract class PackageVendorZipTask : DefaultTask() {
             ivyEntries.forEach { (entryName, file) -> writeZipEntry(zos, entryName, file) }
             entries.filterKeys { it != GRAPH_ENTRY && it != VendorSbom.FILE_NAME }.forEach { (entryName, file) -> writeZipEntry(zos, entryName, file) }
         }
-        checksumFile.writeText("${RawReferenceScanner.sha256(zipFile)}  ${zipFile.name}\n")
+        val digest = RawReferenceScanner.sha256(zipFile)
+        logger.lifecycle("vendor.sha256=$digest")
+        checksumFile.writeText("$digest  ${zipFile.name}\n")
         val key = signingKey.orNull
         if (key == null) {
+            logger.lifecycle("Set vendor.signing.key to a private key file to sign this ZIP.")
             java.nio.file.Files.deleteIfExists(signatureFile.toPath())
         } else {
             signatureFile.writeText(VendorSignature.sign(zipFile, VendorSignature.privateKey(key)) + "\n")

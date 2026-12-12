@@ -120,7 +120,7 @@ Categories of `category(...)` come before those of the files.
 | `vendor.version` | `VENDOR_VERSION` | *(required)* | Version of the vendor SDK to download/resolve. |
 | `vendor.url` | `VENDOR_URL` | — | Download URL template (supports `{version}` placeholder). |
 | `vendor.authToken` | `VENDOR_AUTH_TOKEN` | — | Optional HTTP Basic auth token for private artifact servers. |
-| `vendor.allowInsecureProtocol` | — | Auto (`true` for `http://`) | Allows plain HTTP URLs in Gradle 8+. |
+| `vendor.allowInsecureProtocol` | — | restricted | Only effective with `vendor.verify=false`. Set false to forbid HTTP even then. |
 | `vendor.cacheMode` | `VENDOR_CACHE_MODE` | `gradle` | `gradle` (`~/.gradle/caches/vendor-sdk`) or `project` (`.vendor/`). |
 | `vendor.localZip` | `VENDOR_LOCAL_ZIP` | — | Local ZIP file path override (skips remote download). |
 | `vendor.localDir` | `VENDOR_LOCAL_DIR` | — | Local unpacked directory override (skips ZIP extraction). |
@@ -230,3 +230,29 @@ On Gradle 8.13 or newer, the findings of the checks (missing classes, module pat
 | `Vendor jars named only by their file may be the same library as ...` | A warning of the clash check: see "Vendor jars that clash with your own dependencies". |
 | `Vendor patch step <n> of <m> failed` | A patch step does not apply; the message names the file, the hunk, the likely cause and the fix. See [Patching vendor files](patcher.md). |
 | `Invalid patch steps in ...` | Two steps share a number, or a numbered file is not a `.patch`/`.diff`. |
+
+## Migration for the next major version
+
+**Unverified ZIP** means a download could inject code. Copy the distributor's
+`vendor.sha256=…` line through a trusted channel, or set
+`vendor.signing.publicKey` to the trusted Ed25519 public key. Publish the
+adjacent .sig when signing with `vendor.signing.key`. A configured pin or
+signature must pass before extraction, including with a local ZIP.
+
+**Unsafe ZIP transport** means switch to HTTPS. For an isolated test server
+only, `vendor.verify=false` permits HTTP and missing pins with a warning.
+Remove `vendor.allowInsecureProtocol=false` for that HTTP test. Setting
+allowInsecureProtocol alone no longer suffices. Never send credentials over HTTP.
+Verification defaults to true. Use `vendor.<name>.verify` for named deliveries.
+Unpinned `vendor.localZip` warns and prints the digest. Local directories are trusted.
+For **Illegal ZIP entry outside target directory**, reject the archive and
+request a clean delivery.
+
+Distributor policy for CI
+
+```properties
+vendor.licenses.deny=GPL-*, AGPL-*
+vendor.strict=true
+```
+
+Denied licences fail. Strict mode also fails unknown licences and missing classes.

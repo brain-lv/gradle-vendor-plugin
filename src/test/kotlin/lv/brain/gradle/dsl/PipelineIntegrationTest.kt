@@ -43,7 +43,7 @@ abstract class PipelineIntegrationTest(dsl: Dsl) : PluginTestBase(dsl) {
         ZipServer(zip, "/dist/vendor-sdk-${DemoSdk.VERSION}.zip").use { server ->
             createApp(
                 listOf(Dep.Bundle("server")),
-                localProperties = listOf("vendor.url=${server.urlPattern}", "vendor.cacheMode=project"),
+                localProperties = listOf("vendor.verify=false", "vendor.url=${server.urlPattern}", "vendor.cacheMode=project"),
                 extraSource = "package app;\npublic class Extra { com.demo.client.Api api; Object leak() { return api.leak(); } }\n"
             )
 

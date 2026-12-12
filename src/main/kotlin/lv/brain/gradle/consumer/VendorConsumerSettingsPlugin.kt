@@ -94,7 +94,17 @@ class VendorConsumerSettingsPlugin @Inject constructor(
                 val prefix = config.name?.let { "vendor.$it." } ?: "vendor."
                 val rawUrl = config.distributionUrl
                     ?: error("Either '${prefix}url', '${prefix}localZip', or '${prefix}localDir' must be configured.")
-                URI(rawUrl.replace("{version}", config.version))
+                val uri = URI(rawUrl.replace("{version}", config.version))
+                val display = URI(uri.scheme, null, uri.host, uri.port, uri.path, null, null)
+                require(uri.scheme.equals("https", true) || (uri.scheme.equals("http", true) && config.allowInsecureProtocol)) {
+                    "Unsafe ZIP transport for $display. Use HTTPS or set ${prefix}verify=false and remove ${prefix}allowInsecureProtocol=false for HTTP."
+                }
+                require(!config.verify || config.sha256 != null || config.signingPublicKey != null) {
+                    "Unverified ZIP $display could inject code. Set ${prefix}sha256=<64 hex digits> or ${prefix}signing.publicKey=<public key> " +
+                        "in vendor.properties, or explicitly opt out with ${prefix}verify=false."
+                }
+                if (!config.verify) logger.warn("Vendor: insecure download permitted for $display (${prefix}verify=false)")
+                uri
             } else null
             if (remoteZipUrl != null) settings.buildscript.repositories.addVendorArchiveRepositories(config, remoteZipUrl)
             ensureUnpacked(settings, config, root)
@@ -177,7 +187,7 @@ private fun RepositoryHandler.addVendorArchiveRepositories(config: ConsumerVendo
     fun repository(suffix: String, pattern: String, artifactModule: String) = ivy {
         name = "VendorDistributionArchiveRepo" + (config.name?.let { "_$it" } ?: "") + suffix
         url = baseUri
-        if (config.allowInsecureProtocol || remoteZipUrl.scheme.equals("http", ignoreCase = true)) {
+        if (config.allowInsecureProtocol) {
             isAllowInsecureProtocol = true
         }
         patternLayout {
@@ -221,13 +231,18 @@ private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, ven
     val localZip = config.localZipOverride
     if (localZip != null) {
         require(localZip.isFile) { "Configured ${prefix}localZip does not exist: $localZip" }
+        if (config.sha256 == null && config.signingPublicKey == null) {
+            val digest = lv.brain.gradle.core.ZipExtractor.sha256(localZip)
+            org.gradle.api.logging.Logging.getLogger(VendorConsumerSettingsPlugin::class.java)
+                .warn("Vendor: unverified local ZIP. Pin with ${prefix}sha256=$digest")
+        }
         VendorUnpackSource.ensure(
             settings, vendorRoot, localZip, config.sha256, File(localZip.path + VendorSignature.SUFFIX), config.signingPublicKey
         )
         return
     }
 
-    if (VendorUnpackSource.isReady(settings, vendorRoot)) return
+    if (config.sha256 == null && config.signingPublicKey == null && VendorUnpackSource.isReady(settings, vendorRoot)) return
     val zip = resolveArchive(settings, config, "zip")
     val signature = config.signingPublicKey?.let {
         runCatching { resolveArchive(settings, config, "sig") }.getOrNull()

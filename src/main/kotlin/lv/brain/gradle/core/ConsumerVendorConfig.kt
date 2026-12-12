@@ -46,11 +46,13 @@ data class ConsumerVendorConfig(
     val duplicateClasses: String = "warn",
     val signingPublicKey: String? = null,
     val name: String? = null,
-    val ideFullJars: Boolean = true
+    val ideFullJars: Boolean = true,
+    val verify: Boolean = VERIFY_DEFAULT
 ) {
     /** The name used in messages: `default` for the unnamed distribution. */
     val displayName: String get() = name ?: "default"
     companion object {
+        private const val VERIFY_DEFAULT = true
         private val RESERVED_NAMES = setOf(
             "default", "signing", "publish", "diff", "zip", "slimzip", "rule", "category", "local", "cache", "distributions"
         )
@@ -123,8 +125,8 @@ data class ConsumerVendorConfig(
             val version = get("version", "VERSION")
                 ?: error("Missing required '${key("version")}' in vendor.properties, vendor.local.properties, or -P${key("version")}")
             val distributionUrl = get("url", "URL")
-            val allowInsecure = get("allowInsecureProtocol")?.toBooleanStrictOrNull()
-                ?: (distributionUrl?.startsWith("http://", ignoreCase = true) == true)
+            val verify = get("verify")?.toBooleanStrictOrNull() ?: VERIFY_DEFAULT
+            val allowInsecure = !verify && get("allowInsecureProtocol") != "false"
             val publicKey = (get("signing.publicKey", "SIGNING_PUBLIC_KEY") ?: name?.let { src.get("vendor.signing.publicKey", "VENDOR_SIGNING_PUBLIC_KEY") })
                 ?.let { VendorSignature.readKeyText(it, src::resolvePath) }
                 ?.also { VendorSignature.publicKey(it) }
@@ -133,6 +135,7 @@ data class ConsumerVendorConfig(
                 version = version,
                 distributionUrl = distributionUrl,
                 allowInsecureProtocol = allowInsecure,
+                verify = verify,
                 localZipOverride = get("localZip", "LOCAL_ZIP")?.let { src.resolvePath(it) },
                 localVendorDirOverride = get("localDir", "LOCAL_DIR")?.let { src.resolvePath(it) },
                 authToken = get("authToken", "AUTH_TOKEN"),

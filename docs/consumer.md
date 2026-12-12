@@ -13,6 +13,7 @@ In the root of your application repository, create `vendor.properties` (commit t
 ```
 vendor.version=2026.1.0
 vendor.url=https://artifacts.example.com/vendor-sdk/vendor-sdk-{version}.zip
+vendor.sha256=<paste the trusted 64 hex digits>
 
 ```
 
@@ -68,7 +69,7 @@ When you run `./gradlew build`:
 
 3. Runtime and tests (`runtimeClasspath`, `testRuntimeClasspath`) automatically resolve the full original JARs.
 
-**Downloading.** The archive is downloaded once per version and does not interfere with your other repositories. `vendor.authToken` is sent as HTTP Basic authentication with the user name `token`; plain `http://` URLs are accepted (`vendor.allowInsecureProtocol` defaults to `true` for them). Builds running at the same time share one unpacked copy.
+**Downloading.** The archive is downloaded once per version and does not interfere with your other repositories. `vendor.authToken` is sent as HTTP Basic authentication with the user name `token`; use HTTPS and a trusted pin. Builds running at the same time share one unpacked copy.
 
 The consumer plugin applies the `java` plugin to a project that has no Java plugin of its own, so `implementation` and the `vendor` helper exist everywhere.
 
@@ -186,9 +187,11 @@ vendor.distributions=acme, beta
 
 vendor.acme.version=2026.1.0
 vendor.acme.url=https://repo.example.com/acme/vendor-sdk-{version}.zip
+vendor.sha256=<paste the trusted 64 hex digits>
 
 vendor.beta.version=5.4.0
 vendor.beta.url=https://repo.example.com/beta/vendor-sdk-{version}.zip
+vendor.sha256=<paste the trusted 64 hex digits>
 vendor.beta.signing.publicKey=MCowBQYDK2VwAyEA...
 ```
 
@@ -199,7 +202,7 @@ dependencies {
 }
 ```
 
-* Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `signing.publicKey`, `allowInsecureProtocol`. The group of the bundles is read from each distribution (the `vendor.group` of its distributor), so it is not configured here. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
+* Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `verify`, `signing.publicKey`, `allowInsecureProtocol`. The group of the bundles is read from each distribution (the `vendor.group` of its distributor), so it is not configured here. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
 * The unnamed distribution (`vendor.version`, `vendor.url`, ...) can stay next to the named ones and is used by `vendor.bundle(...)` directly. Without it, `vendor.bundle(...)` fails and asks for `vendor.from(...)`.
 * Each distribution is unpacked into its own folder (`<cache>/<name>/<version>`), so two vendors with the same version number never mix, and each module is looked up only in the distribution that has it.
 * `vendor.cacheMode`, `vendor.clashCheck`, `vendor.clashIgnore`, `vendor.strict`, `vendor.checks.off` and `vendor.gitExclude` apply to all of them.
@@ -251,3 +254,29 @@ A third-party library that asks for a *lower* version than the vendor's is not a
 
   Give the jar its real coordinates with a `vendor.rule.<n>` on the distributor side and the clash check compares the versions, or list either coordinate in `vendor.clashIgnore`. This warning also runs for distributions without runtime-only jars, as long as `vendor.clashCheck` is `auto`.
 * It is active when the distribution has runtime-only jars (`vendor.clashCheck=auto`, the default). Older distributions, and distributions built without `vendor.compilePackages`, are not checked for clashes; they only get the warning about jars named by their file.
+
+## Migration for the next major version
+
+**Unverified ZIP** means a download could inject code. Copy the distributor's
+`vendor.sha256=…` line through a trusted channel, or set
+`vendor.signing.publicKey` to the trusted Ed25519 public key. Publish the
+adjacent .sig when signing with `vendor.signing.key`. A configured pin or
+signature must pass before extraction, including with a local ZIP.
+
+**Unsafe ZIP transport** means switch to HTTPS. For an isolated test server
+only, `vendor.verify=false` permits HTTP and missing pins with a warning.
+Remove `vendor.allowInsecureProtocol=false` for that HTTP test. Setting
+allowInsecureProtocol alone no longer suffices. Never send credentials over HTTP.
+Verification defaults to true. Use `vendor.<name>.verify` for named deliveries.
+Unpinned `vendor.localZip` warns and prints the digest. Local directories are trusted.
+For **Illegal ZIP entry outside target directory**, reject the archive and
+request a clean delivery.
+
+Distributor policy for CI
+
+```properties
+vendor.licenses.deny=GPL-*, AGPL-*
+vendor.strict=true
+```
+
+Denied licences fail. Strict mode also fails unknown licences and missing classes.

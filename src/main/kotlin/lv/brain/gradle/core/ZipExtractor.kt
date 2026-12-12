@@ -46,10 +46,10 @@ object ZipExtractor {
         signatureFile: File? = null,
         publicKey: String? = null
     ) {
-        if (isCurrent(zipFile, extractDir, expectedSha256, publicKey)) return
         if (publicKey != null) VendorSignature.requireValid(zipFile, signatureFile, publicKey)
         if (expectedSha256 != null) requireSha256(zipFile, expectedSha256)
 
+        if (isCurrent(zipFile, extractDir, expectedSha256, publicKey)) return
         extractDir.parentFile.mkdirs()
         val lockFile = File(extractDir.parentFile, "${extractDir.name}.lock")
         RandomAccessFile(lockFile, "rw").channel.use { channel ->

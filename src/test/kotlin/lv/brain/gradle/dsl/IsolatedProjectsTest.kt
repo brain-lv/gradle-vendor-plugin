@@ -157,7 +157,7 @@ abstract class IsolatedProjectsTest(dsl: Dsl) : PluginTestBase(dsl) {
         ZipServer(zip, "/dist/vendor-sdk-${DemoSdk.VERSION}.zip").use { server ->
             createApp(
                 emptyList(), includes = listOf("service", "worker"),
-                localProperties = listOf("vendor.url=${server.urlPattern}", "vendor.cacheMode=project")
+                localProperties = listOf("vendor.verify=false", "vendor.url=${server.urlPattern}", "vendor.cacheMode=project")
             )
             writeSubproject("service", "lv.brain.vendor.bundle:server:2026.1.0")
             writeSubproject("worker", "lv.brain.vendor.bundle:client:2026.1.0")

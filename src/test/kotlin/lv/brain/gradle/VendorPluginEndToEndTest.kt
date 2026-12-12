@@ -279,6 +279,7 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.1.0
+                vendor.verify=false
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
@@ -506,6 +507,7 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.2.0
+                vendor.verify=false
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
@@ -522,6 +524,7 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.1.0
+                vendor.verify=false
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )

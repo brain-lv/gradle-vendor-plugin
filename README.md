@@ -98,6 +98,7 @@ plugins {
 # vendor.properties
 vendor.version=2026.1.0
 vendor.url=https://artifacts.example.com/vendor-sdk/vendor-sdk-{version}.zip
+vendor.sha256=<paste the trusted 64 hex digits>
 ```
 
 ```kotlin

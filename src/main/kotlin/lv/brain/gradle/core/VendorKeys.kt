@@ -105,6 +105,7 @@ internal object VendorKeys {
         // consumer
         VendorKey("vendor.url", C),
         VendorKey("vendor.distributions", C),
+        VendorKey("vendor.verify", C),
         VendorKey("vendor.sha256", C),
         VendorKey("vendor.signing.publicKey", C),
         VendorKey("vendor.localZip", C),
@@ -119,7 +120,7 @@ internal object VendorKeys {
 
     /** The keys a named consumer distribution takes as `vendor.<name>.<key>`. */
     val DISTRIBUTION_KEYS = listOf(
-        "version", "url", "sha256", "signing.publicKey", "localZip", "localDir", "authToken", "allowInsecureProtocol"
+        "version", "url", "verify", "sha256", "signing.publicKey", "localZip", "localDir", "authToken", "allowInsecureProtocol"
     )
 
     /** The key that [key] is, or `null` when no plugin knows it. Fixed keys win over prefixes. */

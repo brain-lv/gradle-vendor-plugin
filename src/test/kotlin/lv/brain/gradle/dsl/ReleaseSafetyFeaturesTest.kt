@@ -54,6 +54,18 @@ class ReleaseSafetyFeaturesTest {
         return app
     }
 
+    @Test
+    fun `rejects insecure transport and missing pins before resolution`() {
+        val app = app("vendor.version=1\nvendor.url=https://example.invalid/sdk.zip\n", "")
+        val missing = GradleEnv.buildAndFail(app, "help").output
+        listOf("https://example.invalid/sdk.zip", "vendor.sha256", "vendor.signing.publicKey", "vendor.verify=false").forEach {
+            assertTrue(it in missing, missing)
+        }
+        File(app, "vendor.properties").writeText("vendor.version=1\nvendor.url=http://example.invalid/sdk.zip\n")
+        val http = GradleEnv.buildAndFail(app, "help").output
+        assertTrue("Unsafe ZIP transport" in http, http)
+    }
+
     private fun publicKeyLine(sdk: File) =
         Base64.getEncoder().encodeToString(VendorSignature.der(File(sdk, "build/vendor-signing/vendor-signing.pub").readText()))
 
@@ -90,10 +102,11 @@ class ReleaseSafetyFeaturesTest {
 
         ZipServer(zip, "/dist/vendor-sdk-2026.1.0.zip").use { server ->
             val app = app(
-                "vendor.version=2026.1.0\nvendor.cacheMode=project\nvendor.url=${server.urlPattern}\nvendor.signing.publicKey=${publicKeyLine(sdk)}\n",
+                "vendor.version=2026.1.0\nvendor.cacheMode=project\nvendor.verify=false\nvendor.url=${server.urlPattern}\nvendor.signing.publicKey=${publicKeyLine(sdk)}\n",
                 "implementation(vendor.bundle(\"core\"))"
             )
             val output = GradleEnv.build(app, "printClasspaths").output
+            assertTrue("insecure download permitted" in output, output)
 
             assertEquals(listOf("acme-1.0.jar"), classpath(output, "RUNTIME"), output)
             assertTrue(server.requests.any { it.endsWith(".zip.sig") }, "${server.requests}")
