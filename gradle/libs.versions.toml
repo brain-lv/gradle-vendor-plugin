@@ -21,4 +21,4 @@ kotlin-sam-with-receiver = { id = "org.jetbrains.kotlin.plugin.sam.with.receiver
 plugin-publish = { id = "com.gradle.plugin-publish", version = "2.2.1" }
 shadow = { id = "com.gradleup.shadow", version = "9.6.1" }
 sonarqube = { id = "org.sonarqube", version = "7.6.0.18749" }
-spotless = { id = "com.diffplug.spotless", version = "8.11.0" }
+spotless = { id = "com.diffplug.spotless", version = "8.12.0" }
