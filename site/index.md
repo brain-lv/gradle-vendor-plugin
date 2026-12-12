@@ -12,3 +12,4 @@ implementation(vendor.bundle("client"))
 **Patcher** (optional fixes) → **Distributor** → versioned ZIP → **Consumer**
 
 [Try the demo in 10 minutes](demo.html) · [Plugin Portal](https://plugins.gradle.org/plugin/lv.brain.vendor-distributor) · [README]($repo/blob/main/README.md) · [Samples]($repo/tree/main/samples)
+[Support this project](support.html)
