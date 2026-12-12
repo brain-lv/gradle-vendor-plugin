@@ -187,11 +187,10 @@ vendor.distributions=acme, beta
 
 vendor.acme.version=2026.1.0
 vendor.acme.url=https://repo.example.com/acme/vendor-sdk-{version}.zip
-vendor.sha256=<paste the trusted 64 hex digits>
+vendor.acme.sha256=<paste the trusted 64 hex digits>
 
 vendor.beta.version=5.4.0
 vendor.beta.url=https://repo.example.com/beta/vendor-sdk-{version}.zip
-vendor.sha256=<paste the trusted 64 hex digits>
 vendor.beta.signing.publicKey=MCowBQYDK2VwAyEA...
 ```
 
