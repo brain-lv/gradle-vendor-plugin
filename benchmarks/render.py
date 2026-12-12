@@ -9,11 +9,17 @@ import json
 from pathlib import Path
 from statistics import median
 
+downloads = json.loads(Path('benchmarks/download.json').read_text())
 data = json.loads(Path('benchmarks/results.json').read_text())
+transfer = ['| SDK | First download and build (s) |','|---|---|']
 short = ['| SDK | Compile flat / filtered | Package clean / repeat (s) | Bundle clean / repeat (s) |',
          '|---|---|---|---|']
 full = []
+raw = ['| SDK | Operation | Median seconds | Compile/runtime |','|---|---|---|---|']
 for size, row in data['runs'].items():
+    if len(downloads[size]) != 5:
+        raise ValueError(f'Incomplete downloads for {size}')
+    transfer.append(f'| {size} | {median(downloads[size]):.3f} |')
     values = row['seconds']
     def seconds(key):
         if len(values[key]) < 5:
@@ -21,6 +27,9 @@ for size, row in data['runs'].items():
         return f'{median(values[key]):.3f}'
     def pair(mode):
         return seconds(mode+' clean')+' / '+seconds(mode+' repeat')
+    for key in values:
+        count = row['counts'].get(key.split()[0], '—')
+        raw.append(f'| {size} | {key} | {seconds(key)} | {count} |')
     modes = ['flat','manual','plugin']
     counts = [row['counts'][key].split('/') for key in modes]
     short.append(f"| {size} | {counts[0][0]} / {counts[2][0]} | {pair('package')} | {pair('plugin')} |")
@@ -42,7 +51,10 @@ def update(path, lines):
     p.write_text(before+start+'\n\n'+'\n'.join(lines)+'\n\n'+end+after)
 
 
+Path('benchmarks/results.md').write_text('\n'.join(raw)+'\n')
 update('site/comparison.md', full)
-update('site/benchmarks.md', [', '.join(str(v) for v in data['machine'].values()),'',
-                              Path('benchmarks/results.md').read_text()])
+hardware = data['machine']
+update('site/benchmarks.md', [f"{hardware['cpu']}, {hardware['ram_bytes']/2**30:.1f} GiB RAM, {hardware['os']}, {hardware['java']}, Gradle {hardware['gradle']}",'',
+                              Path('benchmarks/results.md').read_text(), *transfer])
 update('README.md', short)
+update('docs/outreach.md', short)
