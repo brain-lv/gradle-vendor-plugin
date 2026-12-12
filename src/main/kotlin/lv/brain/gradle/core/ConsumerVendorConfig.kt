@@ -28,6 +28,8 @@ import java.io.File
  *   another jar of the runtime classpath.
  * @property signingPublicKey `vendor.signing.publicKey`: the public key whose signature the distribution ZIP must carry.
  * @property name the name from `vendor.distributions`, or `null` for the default distribution.
+ * @property ideFullJars `vendor.ideFullJars`: whether an IDE sync (IntelliJ IDEA, Android Studio) gets the original
+ *   jars instead of the slim compile jars, so that tests run by the IDE do not load bodiless classes.
  */
 data class ConsumerVendorConfig(
     val version: String,
@@ -43,7 +45,8 @@ data class ConsumerVendorConfig(
     val sha256: String? = null,
     val duplicateClasses: String = "warn",
     val signingPublicKey: String? = null,
-    val name: String? = null
+    val name: String? = null,
+    val ideFullJars: Boolean = true
 ) {
     /** The name used in messages: `default` for the unnamed distribution. */
     val displayName: String get() = name ?: "default"
@@ -99,7 +102,10 @@ data class ConsumerVendorConfig(
                 clashIgnore = src.get("vendor.clashIgnore")
                     ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
                 gitExclude = src.gitExclude(),
-                duplicateClasses = VendorKeys.checkLevel(VendorKeys.CHECK_DUPLICATE_CLASSES, src.strict(), src.checksOff(), "warn")
+                duplicateClasses = VendorKeys.checkLevel(VendorKeys.CHECK_DUPLICATE_CLASSES, src.strict(), src.checksOff(), "warn"),
+                ideFullJars = src.get("vendor.ideFullJars")?.let {
+                    requireNotNull(it.trim().toBooleanStrictOrNull()) { "Invalid vendor.ideFullJars '$it'. Use true or false." }
+                } ?: true
             )
 
             val result = ArrayList<ConsumerVendorConfig>()

@@ -52,6 +52,10 @@ Not set, so their defaults apply:
 2. With `vendor.compilePackages`, the compile classpath holds only the jars your API packages expose. Raise `vendor.compileVisibility` (`public`, `protected`, `package`, `private`), or add the package to `vendor.compilePackages`. See [Which jars the API needs](distributor.md#which-jars-the-api-needs-vendorcompilevisibility).
 3. `module-dependencies.json` says for every module whether it is a compile jar, and why (`compileReason`).
 
+## A test run by IntelliJ IDEA fails with `Compile-only stub` or `Absent Code attribute`
+
+`UnsupportedOperationException: Compile-only stub from a vendor slim jar`, or with distributions from distributor 4.1.0 and older `java.lang.ClassFormatError: Absent Code attribute in method that is not native or abstract`, means a slim jar is on the classpath of a running program. IntelliJ IDEA puts compile-only jars on the classpath of the tests it runs itself. Rebuild the distribution with distributor 4.1.1 or newer and sync the IDE again; check that the consumer does not set `vendor.ideFullJars=false`. See [Slim jars in IntelliJ IDEA](distributor.md#slim-jars-in-intellij-idea). Running tests through Gradle (*Settings, Build Tools, Gradle, Run tests using: Gradle*) also avoids it.
+
 ## A class is missing at run time
 
 1. The distributor warns with `Vendor: <n> class(es) in <m> package(s) are used by vendor jars but are in no vendor jar`. The problems report and `checks.log` list the packages and the jars that use them.

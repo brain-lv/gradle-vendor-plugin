@@ -466,6 +466,7 @@ class VendorConsumerProjectPlugin : Plugin<Project> {
             ext.use(ctx)
             VendorClasspathChecks.register(project, ctx)
             VendorDependencyAnalysisTasks.register(project, ctx)
+            VendorIdeSync.register(project, ctx)
         }
     }
 }

@@ -29,6 +29,18 @@ internal object VendorRepositoryLayout {
 
     const val UP_TO_VENDOR_ROOT = "../../../"
 
+    /**
+     * The attribute of the api variant that holds the original jar of a module with a slim compile jar. Consumers
+     * that do not ask for it get the slim jar: Gradle prefers the variant without extra attributes.
+     */
+    const val CLASSES_ATTRIBUTE = "lv.brain.vendor.classes"
+
+    /** The value of [CLASSES_ATTRIBUTE] that selects the original jar for compiling. */
+    const val CLASSES_FULL = "full"
+
+    /** The name of the api variant with the original jar. */
+    const val FULL_API_VARIANT = "vendorFullApiElements"
+
     /** The suffix of the group of the category bundles: `<vendor.group>.bundle`. */
     const val BUNDLE_SUFFIX = ".bundle"
 

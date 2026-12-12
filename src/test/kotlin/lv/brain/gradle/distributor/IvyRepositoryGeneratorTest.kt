@@ -167,6 +167,14 @@ class IvyRepositoryGeneratorTest {
         assertEquals(listOf("api-1.0.0-slim.jar"), fileUrls(variant(parseModule(ivyDir, "api"), "apiElements")))
         // the runtime-only module offers its original jar when it is named explicitly
         assertEquals(listOf("../../../client/lib/rt-1.0.0.jar"), fileUrls(variant(parseModule(ivyDir, "rt"), "apiElements")))
+        // an IDE sync asks for the original jar of a slim module, with the dependencies of its api variant
+        val api = parseModule(ivyDir, "api")
+        val full = variant(api, VendorRepositoryLayout.FULL_API_VARIANT)
+        assertEquals(listOf("../../../client/lib/api-1.0.0.jar"), fileUrls(full))
+        assertEquals("full", (full["attributes"] as Map<*, *>)[VendorRepositoryLayout.CLASSES_ATTRIBUTE])
+        assertEquals(variant(api, "apiElements")["dependencies"], full["dependencies"])
+        val rtVariants = (parseModule(ivyDir, "rt")["variants"] as List<*>).map { (it as Map<*, *>)["name"] }
+        assertEquals(listOf("apiElements", "runtimeElements"), rtVariants)
     }
 
     @Test

@@ -161,7 +161,7 @@ It can also be set for a single run with `-Pvendor.gitExclude=false` or the `VEN
 
 ## Gradle versions and Isolated Projects
 
-Both settings plugins need **Gradle 8.11 or newer** and are compatible with the configuration cache and with **Isolated Projects** (`org.gradle.isolated-projects=true`, or `org.gradle.unsafe.isolated-projects=true` before Gradle 9.7). An older Gradle fails at once with a message that names the plugin and both versions. Every release is tested on the latest Gradle 8 and Gradle 9, and checked to use only the Kotlin standard library that Gradle 8.11 runs plugins with.
+All three plugins (distributor, consumer and patcher) need **Gradle 8.11 or newer** and are compatible with the configuration cache and with **Isolated Projects** (`org.gradle.isolated-projects=true`, or `org.gradle.unsafe.isolated-projects=true` before Gradle 9.7). An older Gradle fails at once with a message that names the plugin and both versions. Every release is tested on the latest Gradle 8 and Gradle 9, and checked to use only the Kotlin standard library that Gradle 8.11 runs plugins with.
 
 What that means for your builds:
 
@@ -170,6 +170,8 @@ What that means for your builds:
 * **The distributor** tasks (`resolveVendorModules`, `generateVendorIvyRepo`, `packageVendorDistribution`) live in the root project.
 * **`vendorDistributor { classifier { ... } }`** is a lambda and cannot be stored in the configuration cache. The build still runs, but its cache entry is discarded. Use category includes (`category("x") { include(...) }` or `vendor.category.<name>`) to keep the cache.
 * The configuration cache entry is reused from the second build on, also right after a new version was downloaded.
+* An IDE sync (`idea.sync.active`) is configured differently from a command-line build, so it gets a configuration cache entry of its own and leaves the entries of command-line builds alone.
+* The [samples](../samples) run with Isolated Projects switched on.
 * The authentication token is only used to download the archive; it is not stored in the configuration cache.
 * Gradle downloads the archive, so behind a company proxy Gradle's own settings apply (`systemProp.https.proxyHost`,
   `systemProp.https.proxyPort` and so on in `gradle.properties`); see [Behind a company proxy](distributor.md#behind-a-company-proxy).

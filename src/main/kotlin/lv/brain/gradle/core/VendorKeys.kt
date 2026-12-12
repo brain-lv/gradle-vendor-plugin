@@ -113,7 +113,8 @@ internal object VendorKeys {
         VendorKey("vendor.authToken", C),
         VendorKey("vendor.allowInsecureProtocol", C),
         VendorKey("vendor.clashCheck", C),
-        VendorKey("vendor.clashIgnore", C)
+        VendorKey("vendor.clashIgnore", C),
+        VendorKey("vendor.ideFullJars", C)
     )
 
     /** The keys a named consumer distribution takes as `vendor.<name>.<key>`. */

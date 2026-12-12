@@ -9,7 +9,17 @@ plugins {
     `java-library`
 }
 
+// The distributor adds the Ivy repository of the vendor folder to every project of this build, and the vendor folder
+// also holds Jackson and commons-lang3. The vendor's own code compiles against Maven Central, not against the jars of
+// the delivery it is part of; otherwise compiling would depend on the tasks that fill acme-platform/lib.
 repositories {
+    exclusiveContent {
+        forRepository { mavenCentral() }
+        filter {
+            includeGroup("com.fasterxml.jackson.core")
+            includeGroup("org.apache.commons")
+        }
+    }
     mavenCentral()
 }
 

@@ -14,12 +14,23 @@ import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.FieldVisitor
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import java.io.File
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 
+/**
+ * Makes the `-slim.jar` of a vendor jar: the same public signatures for compiling, without private members, static
+ * initializers and `META-INF/services/`. Every method that has a body gets one that only throws
+ * `UnsupportedOperationException` with [STUB_MESSAGE], so a slim jar that ends up on a runtime classpath fails with a
+ * clear message instead of `ClassFormatError: Absent Code attribute` or a silently wrong result.
+ */
 object SlimJarGenerator {
+    /** The message of the exception every method of a slim jar throws. */
+    const val STUB_MESSAGE =
+        "Compile-only stub from a vendor slim jar (vendor.slimJars): put the original vendor jar on the runtime classpath"
+
     fun generateSlimJar(sourceJar: File, targetSlimJar: File) {
         targetSlimJar.parentFile.mkdirs()
         JarFile(sourceJar).use { inputJar ->
@@ -93,7 +104,9 @@ object SlimJarGenerator {
                 exceptions: Array<out String>?
             ): MethodVisitor? {
                 if ((access and Opcodes.ACC_PRIVATE) != 0 || name == "<clinit>") return null
-                return super.visitMethod(access, name, descriptor, signature, exceptions)
+                val mv = super.visitMethod(access, name, descriptor, signature, exceptions)
+                if (access and (Opcodes.ACC_ABSTRACT or Opcodes.ACC_NATIVE) != 0) return mv
+                return ThrowingBody(mv, access, descriptor)
             }
         }
 
@@ -102,5 +115,27 @@ object SlimJarGenerator {
             ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES
         )
         return writer.toByteArray()
+    }
+
+    /**
+     * Writes `throw new UnsupportedOperationException(STUB_MESSAGE)` as the body. The class reader skips the original
+     * code, so the body is added at the end, after the annotations. Without branches the body needs no stack map frames;
+     * a constructor may throw before it calls `super`.
+     */
+    private class ThrowingBody(mv: MethodVisitor, private val access: Int, private val descriptor: String) :
+        MethodVisitor(Opcodes.ASM9, mv) {
+        override fun visitEnd() {
+            val exception = "java/lang/UnsupportedOperationException"
+            visitCode()
+            visitTypeInsn(Opcodes.NEW, exception)
+            visitInsn(Opcodes.DUP)
+            visitLdcInsn(STUB_MESSAGE)
+            visitMethodInsn(Opcodes.INVOKESPECIAL, exception, "<init>", "(Ljava/lang/String;)V", false)
+            visitInsn(Opcodes.ATHROW)
+            // the argument slots, plus `this` for an instance method
+            val locals = (Type.getArgumentsAndReturnSizes(descriptor) shr 2) - if (access and Opcodes.ACC_STATIC != 0) 1 else 0
+            visitMaxs(3, locals)
+            super.visitEnd()
+        }
     }
 }
