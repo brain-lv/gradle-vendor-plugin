@@ -13,3 +13,4 @@ the application output. Open
 the generated API coordinates with Commons Lang and IO.
 
 [Simple preset]($repo/tree/main/samples/01-simple) · [Enterprise checks]($repo/tree/main/samples/02-enterprise) · [Upgrade exercise]($repo/tree/main/samples/03-patched)
+![Vendor modules report showing the API, Commons IO and Commons Lang](report.png)

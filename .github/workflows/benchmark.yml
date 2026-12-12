@@ -1,0 +1,29 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
+name: Benchmark
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - if: github.event_name == 'pull_request'
+        run: python3 benchmarks/run.py --smoke
+      - if: github.event_name == 'workflow_dispatch'
+        run: python3 benchmarks/run.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timings
+          path: |
+            benchmarks/results.*
+            build/smoke/results.*

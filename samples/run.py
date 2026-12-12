@@ -18,7 +18,8 @@ header = (root/'samples/vendor-sdk/settings.gradle.kts').read_text().split('*/')
 
 
 def gradle(folder, *tasks, fail=False):
-    result = subprocess.run([str(wrapper), '-p', str(folder), '--configuration-cache', '--build-cache',
+    flags = [flag for flag in ('configuration-cache','build-cache') if '--no-'+flag not in tasks]
+    result = subprocess.run([str(wrapper), '-p', str(folder), *('--'+flag for flag in flags),
                              *tasks, *sys.argv[2:]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(result.stdout)
     if bool(result.returncode) != fail:
