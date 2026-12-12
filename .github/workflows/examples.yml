@@ -27,4 +27,5 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           python3 samples/run.py 02
+          python3 samples/boundary.py --offline
           python3 samples/run.py 03
