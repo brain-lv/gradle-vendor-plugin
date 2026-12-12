@@ -73,6 +73,11 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 .foot{margin-top:24px;font-size:12px}
 @media (max-width:600px){.counts{float:none;display:block}}
 ]]#
+@media print {
+  body, .mod, .stat { background: white !important; color: black !important; }
+  details { break-inside: avoid; }
+  button, input { display: none; }
+}
 </style>
 </head>
 <body>
@@ -146,7 +151,8 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 </details>
 #end
 </div>
-<p class="muted foot">Written by vendorReport from module-dependencies.json. &darr; dependencies, &uarr; jars that use it.</p>
+<p class="muted foot">Written by vendorReport from module-dependencies.json. &darr; dependencies, &uarr; jars that use it.
+If this report saved you time, <a href="https://github.com/brain-lv/gradle-vendor-plugin#support-this-project">support maintenance</a>.</p>
 </main>
 <script>
 #[[

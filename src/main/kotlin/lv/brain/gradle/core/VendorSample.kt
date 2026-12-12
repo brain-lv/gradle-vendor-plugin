@@ -127,7 +127,9 @@ internal object VendorSample {
             # vendor.local.properties next to this file; that file stays out of Git and overrides this one.
             #vendor.localZip=../vendor-sdk/build/distributions/vendor-sdk-1.0.0.zip
 
-            # Optional, recommended: the public key of the distributor. The ZIP is unpacked only when its signature
+            # Required for downloads: copy vendor.sha256 from the distributor or use its public key.
+            #vendor.sha256=<64 trusted hex digits>
+            # With a public key, the ZIP is unpacked only when its signature
             # matches. The distributor's task generateVendorSigningKey prints the value.
             #vendor.signing.publicKey=MCowBQYDK2VwAyEA...
 

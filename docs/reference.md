@@ -120,6 +120,7 @@ Categories of `category(...)` come before those of the files.
 | `vendor.version` | `VENDOR_VERSION` | *(required)* | Version of the vendor SDK to download/resolve. |
 | `vendor.url` | `VENDOR_URL` | — | Download URL template (supports `{version}` placeholder). |
 | `vendor.authToken` | `VENDOR_AUTH_TOKEN` | — | Optional HTTP Basic auth token for private artifact servers. |
+| `vendor.verify` | — | true | Require HTTPS and a pin or public key on downloads. False warns and permits insecure downloads. |
 | `vendor.allowInsecureProtocol` | — | restricted | Only effective with `vendor.verify=false`. Set false to forbid HTTP even then. |
 | `vendor.cacheMode` | `VENDOR_CACHE_MODE` | `gradle` | `gradle` (`~/.gradle/caches/vendor-sdk`) or `project` (`.vendor/`). |
 | `vendor.localZip` | `VENDOR_LOCAL_ZIP` | — | Local ZIP file path override (skips remote download). |

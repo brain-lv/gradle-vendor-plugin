@@ -17,7 +17,7 @@ out = Path('build/pages')
 out.mkdir(parents=True, exist_ok=True)
 repo = 'https://github.com/brain-lv/gradle-vendor-plugin'
 pages = sorted(Path('site').glob('*.md'))
-nav = ' '.join(f'<a href="{p.stem}.html">{p.stem.title()}</a>' for p in pages)
+nav = ' '.join(f'<a href="{p.stem}.html">{p.stem.title()}</a>' for p in pages).replace(">Index<", ">Home<")
 for asset in Path('site').glob('*.png'):
     shutil.copy(asset, out)
 for page in pages:

@@ -260,7 +260,7 @@ gradlePlugin {
         create("vendorDistributor") {
             id = "lv.brain.vendor-distributor"
             displayName = "Vendor SDK Distributor: turn a folder of JARs into a versioned repository"
-            description = "For vendor SDKs delivered as a flat folder of JARs without Maven coordinates. Identifies " +
+            description = "Turn local JARs with no POM into a Gradle vendor SDK with transitive dependencies. Identifies " +
                 "every JAR, works out the dependencies between them from poms and bytecode, groups them into bundles " +
                 "and packages one versioned ZIP with a ready-made repository. Checks the delivery before it ships: " +
                 "missing classes, licences, Maven Central hashes, Java versions and module path problems, with an " +

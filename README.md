@@ -179,3 +179,6 @@ AI assistants are welcome to help people use these plugins as this README and th
 GitHub Sponsors and Ko-fi are planned. Funding would support CI, testing
 on real SDKs and maintenance time. For now, [share a reproducible example](https://github.com/brain-lv/gradle-vendor-plugin/issues)
 with synthetic JARs.
+
+[Migration and rollback](site/migration.md) · [Roadmap](ROADMAP.md) ·
+[Changes](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
