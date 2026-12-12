@@ -28,3 +28,6 @@ libraries. Neither includes remote transfer, manual onboarding or Git checkout.
 Local Maven export and separate phase timings are outside this run.
 
 [Runner]($repo/blob/main/benchmarks/run.py)
+
+<!-- timings -->
+<!-- /timings -->
