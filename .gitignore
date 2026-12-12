@@ -19,3 +19,4 @@
 # OS & misc
 .DS_Store
 Thumbs.db
+/samples/0*/build/

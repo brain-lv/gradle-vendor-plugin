@@ -256,3 +256,13 @@ vendor.strict=true
 ```
 
 Denied licences fail. Strict mode also fails unknown licences and missing classes.
+
+## Sample presets
+
+[Simple](../samples/01-simple/vendor.properties) bundles one folder.
+[Enterprise](../samples/02-enterprise/vendor.properties) adds two categories,
+strict checks, licence policy and API filtering. [Patched](../samples/03-patched/vendor.properties)
+applies numbered fixes. These are editable property sets. Copy the file,
+change paths and groups, and run `python3 samples/run.py 01` (or 02, 03)
+from the root to print the sample settings and build. For an already applied
+patch, review build/reports/vendor-patches and retire the redundant step.

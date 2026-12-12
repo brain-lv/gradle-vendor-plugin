@@ -1,0 +1,5 @@
+--- a/client/api-1.0.jar!/defaults.properties
++++ b/client/api-1.0.jar!/defaults.properties
+@@ -1 +1 @@
+-timeout=30
++timeout=60
