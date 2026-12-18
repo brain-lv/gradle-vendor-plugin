@@ -88,7 +88,10 @@ internal object VendorRepositoryLayout {
     fun moduleCoordinates(vendorRoot: File): Set<String> =
         modules(vendorRoot).mapTo(LinkedHashSet()) { "${it.group}:${it.artifact}" }
 
-    fun modules(vendorRoot: File): List<VendorModuleRef> {
+    fun modules(
+        vendorRoot: File,
+        onDependencies: ((VendorModuleRef, List<VendorModuleRef>) -> Unit)? = null
+    ): List<VendorModuleRef> {
         fun dirs(parent: File): List<File> = parent.listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
         val builder = DocumentBuilderFactory.newInstance().apply {
             setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
@@ -106,7 +109,16 @@ internal object VendorRepositoryLayout {
                 val org = info.getAttribute("organisation")
                 val name = info.getAttribute("module")
                 val rev = info.getAttribute("revision")
-                if (org.isNotEmpty() && name.isNotEmpty() && rev.isNotEmpty()) result.add(VendorModuleRef(org, name, rev))
+                if (org.isEmpty() || name.isEmpty() || rev.isEmpty()) continue
+                val module = VendorModuleRef(org, name, rev)
+                result.add(module)
+                if (onDependencies != null) {
+                    val deps = info.ownerDocument.getElementsByTagName("dependency")
+                    onDependencies(module, List(deps.length) { index ->
+                        val dep = deps.item(index) as org.w3c.dom.Element
+                        VendorModuleRef(dep.getAttribute("org"), dep.getAttribute("name"), dep.getAttribute("rev"))
+                    })
+                }
             }
         }
         return result.sortedWith(compareBy({ it.group }, { it.artifact }, { it.version }))

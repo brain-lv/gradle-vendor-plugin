@@ -1,6 +1,12 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
 name: Release
 
-# A pull request into main that sets a version in build.gradle.kts with no tag yet
+# A pull request into main that sets a version in gradle/version.properties with no tag yet
 # releases that version when it is merged: the plugins go to the Gradle Plugin Portal,
 # then a GitHub release v<version> is made from the pull request's title and body.
 # While the pull request is open the check job says whether merging it will release.
@@ -30,14 +36,25 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
           fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Extract release notes
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: ./gradlew releaseNotes
 
       - name: Decide whether this pull request releases
         id: version
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
           SKIP: ${{ contains(github.event.pull_request.labels.*.name, 'no-release') }}
         run: |
-          VERSION=$(grep -E '^version\s*=' build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION=$(sed -n 's/^pluginVersion=//p' gradle/version.properties)
+          [[ "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+([-.][A-Za-z0-9.-]+)?$ ]] || exit 1
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           RELEASE=true
           if [ "$SKIP" = "true" ]; then
@@ -47,9 +64,9 @@ jobs:
             echo "::notice::$VERSION is a snapshot: merging will not release it."
             RELEASE=false
           elif git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
-            echo "::notice::v$VERSION is already released: merging will not release. Change the version in build.gradle.kts to release."
+            echo "::notice::v$VERSION is already released: merging will not release. Change the version in gradle/version.properties to release."
             RELEASE=false
-          elif [ -z "$(python3 .github/scripts/release-notes.py | tr -d '[:space:]')" ]; then
+          elif [ ! -s build/release-notes.md ]; then
             echo "::error::Merging releases $VERSION, and the Release notes section of the description becomes its release notes: write them there."
             exit 1
           else
@@ -59,7 +76,12 @@ jobs:
 
   publish:
     needs: check
-    if: github.event.pull_request.merged && needs.check.outputs.release == 'true'
+    if: >-
+      github.repository == 'brain-lv/gradle-vendor-plugin' && github.actor_id == '729174' &&
+      github.actor == 'edgars-grinvalds' && github.triggering_actor == 'edgars-grinvalds' &&
+      github.event.pull_request.merged && github.event.pull_request.merged_by.id == 729174 &&
+      github.event.pull_request.user.id == 729174 && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository && needs.check.outputs.release == 'true'
     uses: ./.github/workflows/publish.yml
     with:
       ref: ${{ github.event.pull_request.merge_commit_sha }}
@@ -68,6 +90,9 @@ jobs:
 
   github-release:
     needs: [check, publish]
+    if: >-
+      github.repository == 'brain-lv/gradle-vendor-plugin' && github.actor_id == '729174' &&
+      github.actor == 'edgars-grinvalds' && github.triggering_actor == 'edgars-grinvalds' && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -76,6 +101,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Extract release notes
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: ./gradlew releaseNotes
 
       - name: Create the GitHub release
         env:
@@ -84,8 +120,7 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           TARGET: ${{ github.event.pull_request.merge_commit_sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
-          { python3 .github/scripts/release-notes.py; printf '\n---\nReleased from %s\n' "$PR_URL"; } > "$RUNNER_TEMP/notes.md"
+          { cat build/release-notes.md; printf '\n---\nReleased from %s\n' "$PR_URL"; } > "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" --target "$TARGET" --title "$PR_TITLE" --notes-file "$RUNNER_TEMP/notes.md" --latest

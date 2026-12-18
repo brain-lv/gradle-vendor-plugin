@@ -167,6 +167,10 @@ class VendorConsumerCompileSplitTest {
         localMavenLite("3.12")
         setUpApp(extraDependencies = "implementation 'org.lite:commons-lite:3.12'")
 
+        gradle(appDir, "compileJava")
+        val aligned = gradle(appDir, "printClasspaths")
+        assertTrue("commons-lite-3.8" in line(aligned, "COMPILE="), aligned)
+        File(appDir, "vendor.local.properties").appendText("vendor.alignVersions=false\n")
         val result = GradleRunner.create().withProjectDir(TestDefaults.ensure(appDir)).withPluginClasspath()
             .withArguments("compileJava").buildAndFail()
 
@@ -200,10 +204,10 @@ class VendorConsumerCompileSplitTest {
     fun `clashCheck false and clashIgnore switch the check off`() {
         buildSdk(compilePackages = "com.demo")
         localMavenLite("3.12")
-        setUpApp(extraDependencies = "implementation 'org.lite:commons-lite:3.12'", extraProperties = "vendor.clashCheck=false\n")
+        setUpApp(extraDependencies = "implementation 'org.lite:commons-lite:3.12'", extraProperties = "vendor.alignVersions=false\nvendor.clashCheck=false\n")
         gradle(appDir, "compileJava")
 
-        File(appDir, "vendor.local.properties").writeText("vendor.localDir=../sdk/vendor\nvendor.clashIgnore=org.lite:*\n")
+        File(appDir, "vendor.local.properties").writeText("vendor.localDir=../sdk/vendor\nvendor.alignVersions=false\nvendor.clashIgnore=org.lite:*\n")
         gradle(appDir, "compileJava", "--rerun-tasks")
     }
 

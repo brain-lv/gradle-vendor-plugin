@@ -1,4 +1,14 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Consumer plugin (`lv.brain.vendor-consumer`)
+
+These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](../README.md#the-first-run).
 
 [← Back to the README](../README.md)
 
@@ -13,6 +23,7 @@ In the root of your application repository, create `vendor.properties` (commit t
 ```
 vendor.version=2026.1.0
 vendor.url=https://artifacts.example.com/vendor-sdk/vendor-sdk-{version}.zip
+vendor.sha256=<paste the trusted 64 hex digits>
 
 ```
 
@@ -22,7 +33,7 @@ vendor.url=https://artifacts.example.com/vendor-sdk/vendor-sdk-{version}.zip
 
 ```
 plugins {
-    id("lv.brain.vendor-consumer") version "<plugin-version>"
+    id("lv.brain.vendor-consumer") version "5.0.0"
 }
 
 rootProject.name = "my-enterprise-app"
@@ -62,15 +73,75 @@ In a Groovy build script the same is `implementation vendor.bundle('client')` an
 
 When you run `./gradlew build`:
 
-1. Gradle downloads `vendor-sdk-2026.1.0.zip` once and extracts it to `~/.gradle/caches/vendor-sdk/2026.1.0/`.
+1. Gradle downloads `vendor-sdk-2026.1.0.zip` once and extracts it below `~/.gradle/caches/vendor-sdk/2026.1.0/`.
 
 2. Compilation (`compileClasspath`) uses the jars the distribution marks for compiling: only the vendor's API with `vendor.compilePackages`, and the `-slim.jar` copies with `vendor.slimJars`.
 
 3. Runtime and tests (`runtimeClasspath`, `testRuntimeClasspath`) automatically resolve the full original JARs.
 
-**Downloading.** The archive is downloaded once per version and does not interfere with your other repositories. `vendor.authToken` is sent as HTTP Basic authentication with the user name `token`; plain `http://` URLs are accepted (`vendor.allowInsecureProtocol` defaults to `true` for them). Builds running at the same time share one unpacked copy.
+**Downloading.** The archive is downloaded once per version and does not interfere with your other repositories. `vendor.authToken` is sent as HTTP Basic authentication with the user name `token`; use HTTPS and a trusted pin. Builds running at the same time share one unpacked copy.
 
 The consumer plugin applies the `java` plugin to a project that has no Java plugin of its own, so `implementation` and the `vendor` helper exist everywhere.
+
+## Automatic bundle version alignment
+
+Starting with 5.0.0, the consumer defaults to `vendor.alignVersions=true`. Keep your usual dependency in `gradle/libs.versions.toml` and declare it alongside the bundle.
+
+```kotlin
+dependencies {
+    implementation(vendor.bundle("client"))
+    implementation(libs.commons.lang3)
+}
+```
+
+For each classpath the plugin looks at directly declared and inherited SDK bundles. It matches external dependency requests by group and artifact against those bundles' direct and transitive SDK modules. A server project can use the same TOML alias alongside `vendor.bundle("server")` and get a different version. The TOML file and version accessors still show the project's declared value. This works independently of `vendor.catalog`.
+
+If the SDK drops a library, Gradle resolves your original request using the available repositories and normal conflict rules. No matching bundle means no alignment. A bundle brought in only transitively through another project does not activate the rule. Incompatible versions on one classpath fail with [a conflict message](troubleshooting.md#vendor-version-conflict).
+
+**Review upgrades for downgrades.** The vendor version can be older than a security fix you requested. Check the selection reason with `./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3`. To restore ordinary Gradle resolution across all distributions, add `vendor.alignVersions=false` to the consumer's `vendor.properties`. Existing clash checks still apply.
+
+### Which declaration should I use?
+
+| Your goal | Declaration | If the SDK drops the library |
+|---|---|---|
+| Use the curated SDK classpath | `implementation(vendor.bundle("client"))` | The bundle stops supplying it |
+| Keep a fallback | `implementation(libs.commons.lang3)` alongside the bundle | Gradle resolves your original request |
+| Request the exact SDK version | `implementation(vendorLibs.client.commonsLang3)` | Update the missing alias in the build |
+| Read the SDK version as text | `vendorLibs.versions.client.commonsLang3.get()` | Update the missing alias in the build |
+
+The last two options require the catalog setting below. Adding an explicit library can put a runtime-only dependency on the compile classpath.
+
+## Use the SDK version catalog
+
+When your application needs a library that also ships in the SDK, use the SDK's version instead of copying a number into your build. Enable the catalog in the consumer's `vendor.properties`.
+
+```properties
+vendor.catalog=vendorLibs
+```
+
+The consumer settings plugin creates a Gradle catalog from the selected SDK's Ivy metadata at sync time. Each bundle gets its own namespace. Your existing `libs` stays separate. There is no TOML file to copy or import. Try the client bundle in [sample 01](../samples/01-simple/README.md).
+
+```kotlin
+// build.gradle.kts
+dependencies {
+    implementation(vendorLibs.client.commonsLang3)
+}
+val sdkLangVersion = vendorLibs.versions.client.commonsLang3.get()
+```
+
+```groovy
+// build.gradle
+dependencies {
+    implementation vendorLibs.client.commonsLang3
+}
+def sdkLangVersion = vendorLibs.versions.client.commonsLang3.get()
+```
+
+Use the library alias to request the exact version. A version string used in an ordinary dependency declaration loses the strict constraint. Importing the catalog alone neither adds dependencies nor enforces versions across unrelated configurations. Keep using `vendor.bundle("client")` for the vendor's curated classpath. An explicit dependency can expose a library the bundle keeps off the compile classpath.
+
+If the server bundle ships a different Commons Lang version, use `vendorLibs.server.commonsLang3` or read `vendorLibs.versions.server.commonsLang3.get()` in the server project. Keep incompatible strict requests on separate classpaths. A catalog lists the SDK's declared versions before Gradle resolves conflicts.
+
+Aliases include direct and transitive SDK modules. Artifact names become camel case within each bundle. When names collide within one bundle, the plugin adds group names and, where needed, version suffixes. Check IDE completion after upgrading. For multiple SDKs, set a distinct catalog name for each, such as `vendor.billing.catalog=billingLibs`.
 
 ## Local development and overrides
 
@@ -78,7 +149,7 @@ To test a locally built vendor ZIP or an unpacked folder without touching the co
 
 ```
 # Option A: the zip made by `./gradlew packageVendorDistribution` in the distributor project.
-# It is unpacked once below ~/.gradle/caches/vendor-sdk/<version> (or .vendor/<version> with vendor.cacheMode=project).
+# Shared extractions are separated below ~/.gradle/caches/vendor-sdk/<version>/<source-key>/<digest> (or .vendor/<version> with vendor.cacheMode=project).
 vendor.localZip=../vendor-sdk-repo/build/distributions/vendor-sdk-2026.1.0.zip
 # vendor.cacheMode=project
 
@@ -89,33 +160,29 @@ vendor.localZip=../vendor-sdk-repo/build/distributions/vendor-sdk-2026.1.0.zip
 
 Only consumer keys belong in the consumer's files. Distributor settings (`vendor.dir`, `vendor.category.<name>`, `vendor.rule.<n>`, `vendor.compilePackages`, `vendor.identify`, `vendor.dependencies.*`, `vendor.exclude`, `vendor.zip*`, `vendor.http.*`, ...; the [reference](reference.md) lists them all) are rejected there, and the consumer keys are rejected in a distributor. A key neither plugin knows is a warning that names the closest known key, so a typo such as `vendor.localzip` does not go unnoticed. `vendor.version`, `vendor.gitExclude`, `vendor.strict` and `vendor.checks.off` belong to both.
 
-Smoke check after pointing the consumer at a local SDK: run `./gradlew compileJava`, and add this to the consumer's `build.gradle` to see which files are resolved (slim jars for compilation, original jars at runtime):
+**A local ZIP still has to match any configured pin.** For a different local build, copy the trusted distributor’s `vendor.sha256=…` line into `vendor.local.properties` alongside the local path. A configured public key also requires the matching adjacent signature. Setting `vendor.verify=false` cannot bypass either check.
+
+To switch a pinned SDK temporarily, set the version and trusted digest together. Set `SDK_SHA256` from the approved release record first.
+
+```sh
+./gradlew compileJava -Pvendor.version=2026.2.0 "-Pvendor.sha256=${SDK_SHA256:?Set SDK_SHA256 first}"
+```
+
+With only a trusted signing key configured, changing the version is enough when both releases use that key and provide their signatures.
+
+Inspect each classpath using Gradle’s built-in reports.
+
+```sh
+./gradlew dependencies --configuration compileClasspath
+./gradlew dependencies --configuration runtimeClasspath
+```
+
+In a multiproject build, use a task path such as `:client:dependencies`. Declare the bundle in the project that uses it. This Groovy example works with Isolated Projects.
 
 ```groovy
-tasks.register('printClasspaths') {
-    doLast {
-        println 'COMPILE=' + configurations.compileClasspath.files*.name.sort()
-        println 'RUNTIME=' + configurations.runtimeClasspath.files*.name.sort()
-    }
-}
-```
-
-You can also override any setting via Gradle `-P` flags or environment variables:
-
-```
-./gradlew build -Pvendor.version=2026.2.0-SNAPSHOT
-
-```
-
-In a Groovy `build.gradle` the consumer helper works without the `plugins {}` block: `implementation vendor.bundle('client')`.
-
-The `vendor` helper is available in every project before its build script runs, so this works in the root `build.gradle` too:
-
-```groovy
-subprojects {
-    dependencies {
-        implementation vendor.bundle('client')
-    }
+// client/build.gradle
+dependencies {
+    implementation vendor.bundle('client')
 }
 ```
 
@@ -186,6 +253,7 @@ vendor.distributions=acme, beta
 
 vendor.acme.version=2026.1.0
 vendor.acme.url=https://repo.example.com/acme/vendor-sdk-{version}.zip
+vendor.acme.sha256=<paste the trusted 64 hex digits>
 
 vendor.beta.version=5.4.0
 vendor.beta.url=https://repo.example.com/beta/vendor-sdk-{version}.zip
@@ -199,10 +267,10 @@ dependencies {
 }
 ```
 
-* Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `signing.publicKey`, `allowInsecureProtocol`. The group of the bundles is read from each distribution (the `vendor.group` of its distributor), so it is not configured here. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
+* Every key of a single distribution works per name: `vendor.<name>.version`, `url`, `localZip`, `localDir`, `authToken`, `sha256`, `verify`, `allowHttp`, `signing.publicKey`, `allowInsecureProtocol`. The group of the bundles is read from each distribution (the `vendor.group` of its distributor), so it is not configured here. The environment variables are `VENDOR_<NAME>_VERSION`, `VENDOR_<NAME>_URL`, and so on.
 * The unnamed distribution (`vendor.version`, `vendor.url`, ...) can stay next to the named ones and is used by `vendor.bundle(...)` directly. Without it, `vendor.bundle(...)` fails and asks for `vendor.from(...)`.
 * Each distribution is unpacked into its own folder (`<cache>/<name>/<version>`), so two vendors with the same version number never mix, and each module is looked up only in the distribution that has it.
-* `vendor.cacheMode`, `vendor.clashCheck`, `vendor.clashIgnore`, `vendor.strict`, `vendor.checks.off` and `vendor.gitExclude` apply to all of them.
+* `vendor.alignVersions`, `vendor.cacheMode`, `vendor.clashCheck`, `vendor.clashIgnore`, `vendor.strict`, `vendor.checks.off` and `vendor.gitExclude` apply to all of them.
 * When two distributions publish the same module (`group:name:version`) with different content, for example two bundles named `com.acme.bundle:core` because both distributors use the same `vendor.group`, the build fails and lists them. Build one of them with its own `vendor.group` and `vendor.jarGroup`.
 
 ## Which vendor jars your code needs to compile
@@ -223,7 +291,7 @@ The task only reads files and changes nothing; it is not part of `build`.
 
 ## Vendor jars that clash with your own dependencies
 
-When the distribution was built with `vendor.compilePackages`, your project compiles against a few vendor jars but **runs** with all of them, including the vendor's copies of third-party libraries (for example `org.lite:commons-lite:3.8`). If your project also depends on that library at another version, it would compile against one jar and run with another. The plugin makes that a build error: the task `verifyVendorClasspath` (`verifyTestVendorClasspath` for the test source set, and so on) runs before `compileJava` and fails when the **same `group:artifact` has a different version**:
+When the distribution was built with `vendor.compilePackages`, your project compiles against a few vendor jars but **runs** with all of them, including the vendor's copies of third-party libraries (for example `org.lite:commons-lite:3.8`). By default [alignment](#automatic-bundle-version-alignment) rewrites matching requests before this check. With alignment disabled, the project could compile against one jar and run with another. To catch this, the task `verifyVendorClasspath` (`verifyTestVendorClasspath` for the test source set, and so on) runs before `compileJava` and fails when the **same `group:artifact` has a different version**:
 
 ```
 Vendor runtime jars clash with the dependencies of root project 'app' (source set 'main'):
@@ -251,3 +319,47 @@ A third-party library that asks for a *lower* version than the vendor's is not a
 
   Give the jar its real coordinates with a `vendor.rule.<n>` on the distributor side and the clash check compares the versions, or list either coordinate in `vendor.clashIgnore`. This warning also runs for distributions without runtime-only jars, as long as `vendor.clashCheck` is `auto`.
 * It is active when the distribution has runtime-only jars (`vendor.clashCheck=auto`, the default). Older distributions, and distributions built without `vendor.compilePackages`, are not checked for clashes; they only get the warning about jars named by their file.
+
+## ZIP verification in 5.0.0
+
+**Unverified ZIP** means a download could inject code. Copy the distributor's
+`vendor.sha256=…` line through a trusted channel, or set
+`vendor.signing.publicKey` to the trusted Ed25519 public key. Publish the
+adjacent .sig when signing with `vendor.signing.key`. A configured pin or
+signature must pass before extraction, including with a local ZIP.
+
+**Unsafe ZIP transport** means switch to HTTPS. For an isolated test server
+only, `vendor.allowHttp=true` permits HTTP and warns about exposed traffic.
+It still requires a checksum or key. Separately, `vendor.verify=false`
+permits a missing pin and warns, but still requires HTTPS.
+If migrating from the preview, replace the combined opt-out with only the
+exception you need. Unpinned HTTP requires both exceptions.
+Remove `vendor.allowInsecureProtocol=false` for that HTTP test. Setting
+allowInsecureProtocol alone no longer suffices. Never send credentials over HTTP.
+Verification defaults to true. Use `vendor.<name>.verify` and `vendor.<name>.allowHttp` for named deliveries.
+Unpinned `vendor.localZip` warns and prints the digest. Local directories are trusted.
+For **Illegal ZIP entry outside target directory**, reject the archive and
+request a clean delivery.
+
+Distributor policy for CI
+
+```properties
+vendor.licenses.deny=GPL-*, AGPL-*
+vendor.strict=true
+```
+
+Denied licences fail. Strict mode also fails unknown licences and missing classes.
+
+## Review version selection
+
+Use `vendor.alignment.mode=report` to log requested and vendor versions while Gradle resolves normally. The default `vendor` aligns matching requests. Set `prefer` to align equal or lower numeric requests while leaving newer and nonnumeric requests to Gradle. Set `off` or `vendor.alignVersions=false` to disable alignment. The legacy false switch takes precedence.
+
+```properties
+vendor.alignment.mode=vendor
+vendor.alignment.downgrade=fail
+vendor.alignment.exclude=org.example:patched,com.internal:*
+```
+
+A downgrade compares dotted numeric parts, so 3.10 is newer than 3.9. Qualifiers, ranges and dynamic versions are outside this comparison. With default alignment those requests still follow the SDK. Review them using `dependencyInsight`. The downgrade policy accepts `warn` (default), `allow` or `fail`. Exclusions skip alignment only. Classpath checks and Gradle constraints still apply.
+
+Shared ZIPs use a hash of the source and verification settings plus the archive digest. Different SDKs with the same version can coexist. Project cache mode retains its old paths. Give simultaneous builds of different SDKs separate project directories when using that mode.

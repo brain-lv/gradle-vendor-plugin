@@ -1,3 +1,11 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Samples
 
 A vendor delivery as it looks in practice, and an application that uses it. Both builds load the plugins from the
@@ -19,14 +27,16 @@ Both builds run with Isolated Projects (`gradle.properties`), which also turns o
 what a build needs for it: `vendor-sdk` takes the jar of its `acme-core` project through a project dependency instead
 of reading that project's tasks, and every project declares its own dependencies.
 
+Both checks default to the branch version in [gradle/version.properties](../gradle/version.properties). Before publication, expect the Portal check to fail for that version. To check a previous release, supply `-PpluginVersion` to Gradle or a version as the first shell argument.
+
 Is the published plugin reachable, for example through a JFrog Artifactory remote of `https://plugins.gradle.org/m2/`?
 
 ```bash
-./gradlew -p samples/plugin-access-check checkPluginAccess                       # Gradle Plugin Portal, 4.0.0
+./gradlew -p samples/plugin-access-check checkPluginAccess
 ./gradlew -p samples/plugin-access-check checkPluginAccess --refresh-dependencies \
-    -PpluginVersion=4.0.0 -PpluginRepository=https://acme.jfrog.io/artifactory/gradle-plugins \
+    -PpluginRepository=https://acme.jfrog.io/artifactory/gradle-plugins \
     -PpluginRepositoryUsername=me -PpluginRepositoryPassword=<token>
-samples/plugin-access-check/check-urls.sh 4.0.0 https://acme.jfrog.io/artifactory/gradle-plugins   # file by file, with curl
+samples/plugin-access-check/check-urls.sh "" https://acme.jfrog.io/artifactory/gradle-plugins   # file by file, with curl
 ```
 
 Put the password in `~/.gradle/gradle.properties` rather than on the command line. `check-urls.sh` reads credentials

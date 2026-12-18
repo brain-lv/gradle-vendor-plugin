@@ -1,4 +1,14 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Distributor plugin (`lv.brain.vendor-distributor`)
+
+These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](../README.md#the-first-run).
 
 [← Back to the README](../README.md)
 
@@ -90,7 +100,7 @@ instead of in `vendor.properties`; a value set here wins:
 
 ```
 plugins {
-    id("lv.brain.vendor-distributor") version "<plugin-version>"
+    id("lv.brain.vendor-distributor") version "5.0.0"
 }
 
 rootProject.name = "vendor-sdk-distributor"
@@ -117,7 +127,7 @@ The same configuration in Groovy; use `=` or `.set(...)` for properties:
 
 ```groovy
 plugins {
-    id 'lv.brain.vendor-distributor' version '<plugin-version>'
+    id 'lv.brain.vendor-distributor' version '5.0.0'
 }
 
 rootProject.name = 'vendor-sdk-distributor'
@@ -143,7 +153,7 @@ vendorDistributor {
 
 Every `vendor.*` key can be set in this block with `property(key, value)`; the most used ones also have a typed name
 (`slimJars`, `compilePackages`, `identify`, `strict`, `exclude`, `zip`, ..., see the DSL column of the
-[reference](reference.md#the-settings-block-vendordistributor-)). A typed property wins over every other source;
+[reference](reference.md#distributor-settings)). A typed property wins over every other source;
 `property(...)` wins over `vendor.local.properties` and `vendor.properties` but not over `-P`, `-D` and environment
 variables, so a developer or CI can still override it.
 
@@ -171,12 +181,23 @@ vendorDistributor {
 
 #### How a jar's `group:artifact:version` is chosen
 
-The plugin uses, in this order: the Maven metadata a jar carries (`pom.properties`, `pom.xml`), then the first `vendor.rule.<n>` that matches the file name, then, with [`vendor.identify`](#identifying-jars-in-a-repository-vendoridentify), a repository that holds exactly this file (found by its SHA-1), then a repository file with the same name, then the jar's manifest, and finally the file name with the group `<vendor.jarGroup>.<category>`.
+The plugin uses, in this order: the Maven metadata a jar carries (`pom.properties`, `pom.xml`), then the first `vendor.rule.<n>` that matches the file name, then, with [`vendor.identify`](#identifying-jars-in-a-repository-vendoridentify), a repository that holds exactly this file (found by its SHA-1), then a repository file with the same name, then an explicit manifest group. Before guessing a group from packages or module names, the [offline catalogue](recognizer.md#inspect-recognition-evidence) checks for matching filename and package evidence. The final fallback is the file name with the group `<vendor.jarGroup>.<category>`.
 
 A manifest is often good but incomplete:
 
-* **No group** (no `Implementation-Vendor-Id`): the name and version come from the manifest and the group is guessed (identity `manifest-guessed`) from `Automatic-Module-Name` or `Bundle-SymbolicName` without its last segment (`com.acme.client.api` gives `com.acme.client`), else from the package most of the jar's classes are in (`com/acme/engine/...` gives `com.acme.engine`). At most three segments are kept. The build names the guessed groups so you can check them; a `vendor.rule.<n>` sets the real one. When there is nothing to guess from, the jar gets `<vendor.jarGroup>` and counts as *partly recovered*.
+* **No group or catalogue match** (no `Implementation-Vendor-Id`): the name and version come from the manifest and the group is guessed (identity `manifest-guessed`) from `Automatic-Module-Name` or `Bundle-SymbolicName` without its last segment (`com.acme.client.api` gives `com.acme.client`), else from the package most of the jar's classes are in (`com/acme/engine/...` gives `com.acme.engine`). At most three segments are kept. The build names the guessed groups so you can check them; a `vendor.rule.<n>` sets the real one. When there is nothing to guess from, the jar gets `<vendor.jarGroup>` and counts as *partly recovered*.
 * **No version**: a group the manifest gives is still used, with the name and version from the file name (`widgets-4.2.jar`). Without a group either, the jar is named by its file name.
+
+Append `license=ID` to a filename or package rule to supply a missing licence. Keep the optional origin before the licence. Use one identifier without spaces. For example, in Kotlin settings:
+
+```kotlin
+vendorDistributor {
+    rules { file("^(acme-.*)-([0-9].*)[.]jar$", "com.acme", license = "LicenseRef-Contract") }
+    property("vendor.maven.excludeLicenses", "LicenseRef-Contract")
+}
+```
+
+[Use the equivalent properties and read about embedded licences](maven-verification.md#keep-vendor-jars-local).
 
 Many real SDKs ship open-source jars without Maven metadata (the Spring jars, for example, have only a manifest that names no group) next to the vendor's own jars that carry nothing at all. Map them with rules on the file name, and say what each one is:
 
@@ -189,17 +210,20 @@ Many real SDKs ship open-source jars without Maven metadata (the Spring jars, fo
 ```properties
 # group 1 of the regex is the name, group 2 (optional) the version
 vendor.rule.1=^(spring-boot[a-z-]*)-(\d.*)\.jar$ -> org.springframework.boot open-source
-vendor.rule.2=^(spring-[a-z-]+)-(\d.*)\.jar$ -> org.springframework open-source
-vendor.rule.3=^(acme-sdk-api)-(\d.*)\.jar$ -> com.acme.public vendor-public
-vendor.rule.4=^(acme-[a-z-]+?)(?:-(\d[\w.]*))?\.jar$ -> com.acme.platform vendor-private
+vendor.rule.2=^(spring-security-[a-z0-9-]+?)-(\d.*)\.jar$ -> org.springframework.security open-source
+vendor.rule.3=^(spring-[a-z-]+)-(\d.*)\.jar$ -> org.springframework open-source
+vendor.rule.4=^(acme-sdk-api)-(\d.*)\.jar$ -> com.acme.public vendor-public
+vendor.rule.5=^(acme-[a-z-]+?)(?:-(\d[\w.]*))?\.jar$ -> com.acme.platform vendor-private
 ```
 
 **By package.** When the file names say little but the code does, match on the packages of the jar's classes with `package:` instead of a regex. The rule takes every jar with a class in one of the packages or below them (`com.acme.engine` also takes `com.acme.engine.impl`, not `com.acme.enginex`); several packages are comma separated:
 
 ```properties
-vendor.rule.5=package:com.acme.engine -> com.acme vendor-private
-vendor.rule.6=package:org.example.util, org.example.text -> org.example open-source
+vendor.rule.6=package:com.acme.engine -> com.acme vendor-private
+vendor.rule.7=package:org.example.util, org.example.text -> org.example open-source
 ```
+
+When a manifest title or a rule repeats the declared version as a trailing `-<version>`, the recognizer removes that suffix from the inferred artifact name. A title of `example-lib-2.1` with version `2.1` gives `example-lib`. Embedded Maven coordinates retain their published names.
 
 The name and version of a jar a package rule takes come from its file name (`engine-core-3.2.jar` gives `engine-core:3.2`), else the version from the manifest, else `vendor.version`. File name and package rules can be mixed; the first one that matches wins.
 
@@ -209,6 +233,7 @@ The name and version of a jar a package rule takes come from its file name (`eng
 vendorDistributor {
     rules {
         file("""^(spring-boot[a-z-]*)-(\d.*)\.jar$""", "org.springframework.boot", "open-source")
+        file("""^(spring-security-[a-z0-9-]+?)-(\d.*)\.jar$""", "org.springframework.security", "open-source")
         file("""^(spring-[a-z-]+)-(\d.*)\.jar$""", "org.springframework", "open-source")
         packages("com.acme.engine", "com.acme", "vendor-private")
         packages(listOf("org.example.util", "org.example.text"), "org.example", "open-source")
@@ -221,6 +246,7 @@ vendorDistributor {
 // settings.gradle (Groovy)
 vendorDistributor {
     rules {
+        file('^(spring-security-[a-z0-9-]+?)-(\\d.*)\\.jar$', 'org.springframework.security', 'open-source')   // \\ in Groovy strings
         file('^(spring-[a-z-]+)-(\\d.*)\\.jar$', 'org.springframework', 'open-source')   // \\ in Groovy strings
         packages(['com.acme.engine', 'com.acme.util'], 'com.acme', 'vendor-private')
     }
@@ -269,6 +295,7 @@ Behind a company proxy, see [Behind a company proxy](#behind-a-company-proxy).
 * **Maven Central by default.** The search goes to `https://search.maven.org`, which knows every artifact on Central, not only what a company mirror happens to have cached. A JFrog/Artifactory remote repository that proxies Central does not help here: its search API only sees the files someone already downloaded through it.
 * **Your own Artifactory** is still possible, for jars that are only there (internal uploads): `vendor.identify=https://acme.jfrog.io/artifactory`, or `vendor.identify=settings` to take the first Artifactory repository of `settings.gradle(.kts)` with its `credentials { }`. It is searched with Artifactory's REST API (`api/search/checksum`, `api/search/artifact`), which needs a user who may read the repositories; set `vendor.identify.username` and the Gradle property `vendor.identify.password` (or `VENDOR_IDENTIFY_PASSWORD`; a password without a user name is sent as a Bearer token).
 * A rate limit (HTTP 429) or a temporary server error (502, 503, 504) is retried up to 3 times, waiting as long as the server's `Retry-After` asks (at most 15 seconds) or 1, 2 and 4 seconds; the same holds for `verifyVendorAgainstMaven`, which also keeps the `.pom` and `.jar.sha1` files of released versions it read in `~/.gradle/caches/vendor-maven/` and does not download them again.
+* [Keep vendor JARs local](maven-verification.md#keep-vendor-jars-local) with `vendor.maven.exclude=acme-*.jar,org.example:private-*`. This blocks both identification and verification requests.
 * Only the SHA-1 and the file name are sent. Jars a `vendor.rule.<n>` matches are never looked up, and neither are jars with their own `pom.properties` or `pom.xml`.
 * The answers are kept in `build/vendor/jar-identities.properties` (`<sha1>=<group>:<name>:<version> sha1|name`, `-` when the repository does not know the jar), so each jar is asked for once; `./gradlew identifyVendorJars --refresh` asks again. `resolveVendorModules` runs it first and needs no network itself.
 * **A cache on this machine.** Every answer is also kept in `~/.gradle/caches/vendor-identify/` (one file per search repository), shared by all builds and projects of the machine: a jar that was found once is recognised from then on, also after `clean` or in another checkout, without a request. A hit is kept for good (the same bytes always have the same coordinates); "not known" is believed for 7 days, then asked again. `--refresh` bypasses the cache; deleting the folder is safe.
@@ -558,7 +585,11 @@ What it does and does not change:
 
 ## Fixing dependencies by hand
 
-The dependencies between vendor jars come from each jar's `pom.xml` or, without one, from its code. When one is wrong or missing, fix it by name; the names are the `moduleId`s of `build/vendor/module-dependencies.json`:
+The distributor matches dependencies from each jar's `pom.xml` against the whole inventory. Without a POM it uses the jar's code. A jar can sort before or after the one that uses it.
+
+For POM dependencies, the distributor looks up the group and artifact together. If several versions match, it uses the declared version or a version managed in the same POM. Management alone does not add a dependency. The scan does not fetch external parent POMs or imported BOMs. If the group differs, a unique artifact name can still match.
+
+If a dependency is wrong or missing, fix it by name using the `moduleId`s in `build/vendor/module-dependencies.json`:
 
 ```properties
 # vendor.properties of the distributor (comma separated, from->to)

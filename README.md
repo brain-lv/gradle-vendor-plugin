@@ -1,3 +1,11 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Vendor SDK Gradle Plugins
 
 [![Gradle Plugin Portal](https://img.shields.io/gradle-plugin-portal/v/lv.brain.vendor-distributor?label=Gradle%20Plugin%20Portal&logo=gradle)](https://plugins.gradle.org/plugin/lv.brain.vendor-distributor)
@@ -10,8 +18,6 @@
 
 **Use a vendor's folder of JARs in Gradle like real dependencies.**
 
-Many vendors deliver their SDK as a flat folder of JARs: their own code next to the open-source libraries it needs, with no Maven coordinates, no repository and no dependency information. These plugins turn that folder into one versioned ZIP with a ready-made repository, and let every project of your build use it like any other dependency.
-
 ```kotlin
 // before: every JAR on every classpath, no versions, no transitive dependencies
 dependencies { implementation(fileTree("libs") { include("*.jar") }) }
@@ -22,50 +28,45 @@ dependencies { implementation(vendor.bundle("client")) }
 
 Gradle 8.11 or newer on Java 17 or newer · Kotlin and Groovy DSL · configuration cache and Isolated Projects · Linux, macOS and Windows
 
-## The plugins
+## Is this for you?
 
-### `lv.brain.vendor-distributor`: package the vendor folder
+- Your vendor SDK arrives as a folder of local JARs with no POM or repository.
+- You want transitive dependencies instead of a flat Gradle fileTree.
+- Teams need repeatable upgrades, a delivery report or a smaller compile classpath.
+- You run Gradle 8.11+ on Java 17+ with Kotlin or Groovy DSL.
 
-Applied in `settings.gradle(.kts)` of the build that holds the vendor JARs.
+**Try it from this checkout** with JDK 17+ and first-run network access.
 
-- Identifies each JAR (`group:artifact:version`) from its pom, your file-name rules, its manifest or its name.
-- Works out which JARs need which from their poms and their bytecode, and explains every dependency.
-- Groups the JARs into bundles (`client`, `server`) and keeps third-party JARs off the compile classpath if you want.
-- Checks the delivery: missing classes, licences, Maven Central hashes, Java versions, module path problems. Writes an SBOM, a checksum, an optional signature and an HTML report.
+Windows PowerShell
 
-[Distributor guide →](docs/distributor.md)
+```powershell
+.\gradlew.bat sampleSimple
+```
 
-### `lv.brain.vendor-consumer`: use the packaged SDK
+Linux or macOS
 
-Applied in `settings.gradle(.kts)` of the application build.
+```sh
+./gradlew sampleSimple
+```
 
-- Downloads the ZIP once per version, and verifies it first when you give a checksum or a public key.
-- Adds `vendor.bundle("client")` and `vendor.module("name")` to every project.
-- Switching Git branches between SDK versions never downloads again.
-- Fails the build when your own dependencies clash with the vendor's JARs.
-- Applies its project part, `lv.brain.vendor-consumer-project`, to every project for you; declare it in a Kotlin build script only to get the typed `vendor` accessor.
+Expect `vendor.sha256=` followed by 64 hex digits and **Hello SDK**. Use the printed **Open report** link. The sample generates an SDK project inside its own build folder, then Gradle writes the report inside that project.
 
-[Consumer guide →](docs/consumer.md)
+If [javac is missing](docs/troubleshooting.md#java-is-missing), put a full JDK on PATH. If [no cached version is available](docs/troubleshooting.md#no-cached-version-available), run online once without `--offline`.
+The demo uses the local plugin source. These examples target **5.0.0**. Until all four plugins are published, use the demo or stay on the tested 4.1.1 set. [Check all four versions](docs/development.md#release-checklist) before updating.
 
-### `lv.brain.vendor-patcher`: keep your fixes to vendor files
+## The first run
 
-Applied by the distributor with `vendor.patcher=true`, or on its own in `build.gradle(.kts)`.
-
-- Applies numbered steps to a copy of the vendor folder: text patches (also inside JARs), replaced files and classes, removed files.
-- Explains a failing step with the cause and the fix, and tells you after a vendor upgrade which steps are still needed.
-- Turns edits you make in a workspace into new steps, so you never write a diff by hand.
-
-[Patcher guide →](docs/patcher.md)
+Run `./gradlew sampleSimple` from this checkout to try the local plugins. In a new project, the plugin can create a sample `vendor.properties` and stop on the first run. Edit the generated file as directed and rerun the command. See the [distributor](docs/distributor.md) and [consumer](docs/consumer.md) guides.
 
 ## Quick start
 
 ### 1. Package the vendor SDK
 
-Put the vendor JARs into a folder `vendor/` and apply the distributor in `settings.gradle.kts`:
+Use the [simple preset](samples/01-simple/vendor.properties) with your own version and groups. Put the vendor JARs into a folder `vendor/` and apply the distributor in `settings.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("lv.brain.vendor-distributor") version "<plugin-version>"
+    id("lv.brain.vendor-distributor") version "5.0.0" // Check the Plugin Portal before upgrading
 }
 rootProject.name = "vendor-sdk"
 ```
@@ -73,9 +74,9 @@ rootProject.name = "vendor-sdk"
 ```properties
 # vendor.properties
 vendor.version=2026.1.0
-vendor.group=com.acme.sdk              # consumers add vendor.bundle("core"): com.acme.sdk.bundle:core
-vendor.jarGroup=com.acme.sdk.lib       # jars whose group is found nowhere: com.acme.sdk.lib.core:<name>
-vendor.category.core=**                # at least one category; ** takes every jar
+vendor.group=com.acme.sdk
+vendor.jarGroup=com.acme.sdk.lib
+vendor.category.client=**
 ```
 
 ```
@@ -83,14 +84,16 @@ vendor.category.core=**                # at least one category; ** takes every j
 ./gradlew vendorReport                  # build/reports/vendor/index.html: what was found and what needs attention
 ```
 
-Upload the ZIP anywhere a URL can reach: Artifactory, Nexus, S3, GitHub Releases, a file share.
+Groovy `settings.gradle` uses `plugins { id 'lv.brain.vendor-distributor' version '5.0.0' }` and `rootProject.name = 'vendor-sdk'`.
+
+Publish the ZIP over HTTPS. Get the hash from the adjacent .sha256 file through a trusted channel. Version 5.0.0 also prints the pin.
 
 ### 2. Use it in your application
 
 ```kotlin
 // settings.gradle.kts
 plugins {
-    id("lv.brain.vendor-consumer") version "<plugin-version>"
+    id("lv.brain.vendor-consumer") version "5.0.0" // Check the Plugin Portal before upgrading
 }
 ```
 
@@ -98,6 +101,7 @@ plugins {
 # vendor.properties
 vendor.version=2026.1.0
 vendor.url=https://artifacts.example.com/vendor-sdk/vendor-sdk-{version}.zip
+vendor.sha256=<paste the trusted 64 hex digits>
 ```
 
 ```kotlin
@@ -107,60 +111,132 @@ plugins {
     id("lv.brain.vendor-consumer-project")   // only for the typed accessor in the Kotlin DSL
 }
 dependencies {
-    implementation(vendor.bundle("core"))
+    implementation(vendor.bundle("client"))
 }
 ```
 
-Without categories every JAR lands in the bundle `core`. To try an SDK build that is not published yet, put `vendor.localZip=../vendor-sdk/build/distributions/vendor-sdk-2026.1.0.zip` into `vendor.local.properties`; that file is kept out of Git automatically.
+For Groovy, put `plugins { id 'lv.brain.vendor-consumer' version '5.0.0' }` in settings.gradle. Apply Java and use `dependencies { implementation vendor.bundle('client') }` in build.gradle.
 
-A complete example, a vendor SDK made of real open-source JARs plus the vendor's own JAR and an application that uses it, is in [`samples/`](samples/README.md).
+Next-major downloads require HTTPS and a trusted pin or `vendor.signing.publicKey`.
+For isolated testing, `vendor.allowHttp=true` permits HTTP only.
+`vendor.verify=false` permits missing pins only. Each exception warns. Configured checks still apply. An unpinned `vendor.localZip`
+in vendor.local.properties prints its digest. [Migration and fixes](docs/consumer.md).
 
-## Recommended setup
+In 5.0.0, [bundle version alignment](docs/consumer.md#automatic-bundle-version-alignment) is on by default. Keep using your own `libs.versions.toml`. A matching bundle can upgrade or downgrade a request. Set `vendor.alignVersions=false` to opt out.
 
-### The first run
+[Use the same versions as the SDK](docs/consumer.md#use-the-sdk-version-catalog) with the consumer’s bundle-scoped version catalog. In 5.0.0, set `vendor.catalog=vendorLibs` in the consumer and use `implementation(vendorLibs.client.commonsLang3)`.
 
-Apply the plugin and run any task. When the project has no `vendor.properties` (and `vendor.version` is not given with `-P` or the environment), the plugin writes a sample `vendor.properties` with the simplest working values and stops:
+## Inspect a delivery
 
+Run `./gradlew vendorDoctor` in a configured SDK build. Open the HTML report and choose **What uses this JAR?** or run `./gradlew vendorExplain --jar=spring-context` with your own artifact name. [See the Kotlin and Groovy guide](docs/everyday.md) for shared defaults, overrides, lock files and upgrade previews.
+
+## Change one setting
+
+Run `./gradlew vendorConfig --key=strict` to see which source wins and how to change it.
+Try `./gradlew vendorReport -Pvendor.strict=true` in the distributor for one build.
+For a personal default, put `vendor.strict=true` in `vendor.local.properties`.
+A typed distributor setting takes priority. [See override examples](docs/troubleshooting.md#change-one-setting).
+
+## Plugins
+
+| Plugin | Apply in | Purpose |
+|---|---|---|
+| [lv.brain.vendor-distributor](docs/distributor.md) | Settings | Identify JARs by POM, manifest or filename. Explain POM and bytecode dependencies, build bundles and package a repository. |
+| [lv.brain.vendor-consumer](docs/consumer.md) | Settings | Resolve a ZIP across projects. Use lv.brain.vendor-consumer-project for typed Kotlin access. |
+| [lv.brain.vendor-patcher](docs/patcher.md) | Distributor via vendor.patcher=true | Replay numbered fixes on a copy and recheck after upgrades. |
+
+## Quality and safety checks
+
+| Check | Finding | Default and enforcement |
+|---|---|---|
+| Duplicate coordinates | Different content in two copies of one version | Warn with both hashes, strict fails |
+| [Extension compatibility](docs/delivery-checks.md#review-an-sdk-upgrade) | Extension bytecode references removed SDK classes or members | Run `checkVendorCompatibility` on demand, add `-Pvendor.failOnImpact=true` to fail |
+| Missing classes | References outside the delivery | Warn, strict fails |
+| Licences | Unknown or forbidden terms | Unknown warns, strict fails. Denied fails. |
+| [Maven verification](docs/maven-verification.md) | Compare original JARs with Central or a proxy. A rebuild may be legitimate. | Packaging and report warn by default. `vendor.verify.mode=strict` blocks changes and unavailable checks. |
+| Java | Incompatible target | Gradle rejects incompatible variants, review vendor.jvmVersion |
+| Module path | Split packages, duplicate names | Warn, strict fails |
+| Clashes | Conflicting module versions or duplicate classes | Version mismatch fails with clash check active, duplicate classes warn or fail in strict mode |
+| [CycloneDX](https://cyclonedx.org/) [software bill of materials (SBOM)](https://cyclonedx.org/capabilities/sbom/) | Inventory for review | Generated with ZIP, no policy gate |
+| Checksum and signature | Damaged or substituted ZIP | SHA-256 written automatically, optional signing, failed verification blocks unpacking |
+
+[Keep vendor JARs out of repository requests](docs/maven-verification.md#keep-vendor-jars-local) by adding `license=LicenseRef-Contract` to existing group rules and setting `vendor.maven.excludeLicenses=LicenseRef-Contract` once.
+
+Distributor policy for CI
+
+```properties
+vendor.licenses.deny=GPL-*, AGPL-*
+vendor.strict=true
 ```
-No vendor.properties was found, so the lv.brain.vendor-distributor plugin created a sample at .../vendor.properties.
-Adjust the values in it as its comments explain, then delete the line its first comment points to. Until then every build stops here.
-```
 
-Every value in the sample is explained in a comment above it. Until you have adjusted the file as its first comment says, every build stops, so a sample is never used by mistake.
+## Examples
 
-### Distributor
+Run all three demos and the compile boundary test with `./gradlew samples`.
+On Windows use `.\gradlew.bat samples`. [All development tasks](docs/development.md#gradle-wrapper-tasks)
 
-| Setting | Why |
-| ----- | ----- |
-| `./gradlew initVendorDistributor` | Looks at the JARs and suggests the groups, categories, group rules and compile packages below (`build/vendor/vendor.properties.suggested`). |
-| `vendor.group=<your group>` and `vendor.jarGroup=<group>` (required) | The coordinates of your bundles (`<group>.bundle:<category>`) and of the JARs whose group is found nowhere (`<jarGroup>.<category>`). |
-| `vendor.category.<name>=<folders>` (at least one) | One bundle per part of the SDK (`client`, `server`), so consumers take only what they need. `vendor.category.core=**` puts every JAR into one bundle. |
-| `vendor.rule.<n>=<file name regex> -> <group> <origin>` | Real coordinates for JARs without Maven metadata, marked `open-source`, `vendor-public` or `vendor-private`. |
-| `vendor.compilePackages=<vendor packages>` | Only the vendor's own API, and the JARs its public, protected and package-private signatures need, are on the compile classpath; everything else stays runtime only. `vendor.compileVisibility` changes which members count. |
-| `vendor.identify=central` | JARs without Maven metadata get their real coordinates from Maven Central (by SHA-1, then file name) instead of their manifest; behind a company proxy, Gradle's `systemProp.https.proxyHost`/`proxyPort` and `vendor.http.trustCerts` (see [Behind a company proxy](docs/distributor.md#behind-a-company-proxy)). |
-| `org.gradle.caching=true` in `gradle.properties` | CI agents and teammates take the results from the build cache. |
-| `vendor.strict=true` in CI | Every check fails instead of warning: a JAR the vendor forgot to ship fails the build instead of the installation. |
-| `vendor.licenses.deny=GPL-*, AGPL-*` | JARs with a licence your company may not ship fail the build. |
-| `vendor.signing.key` (or `VENDOR_SIGNING_KEY` in CI) | Every ZIP is signed. |
+- [Simple](samples/01-simple) combines two Apache libraries and a local API.
+- [Enterprise](samples/02-enterprise) separates client and server, filters compile packages and checks licences.
+- [Patched](samples/03-patched) rechecks three fixes against a simulated upgrade.
 
-### Consumer
+## Benchmarks
 
-| Setting | Why |
-| ----- | ----- |
-| `vendor.signing.publicKey=<key>` (or `vendor.sha256=<hash>`) | The ZIP is verified before it is unpacked. |
-| `vendor.localZip` in `vendor.local.properties` | Try an unreleased SDK build locally without touching the committed file. |
-| `./gradlew analyzeVendorDependencies` | Shows which vendor JARs your code needs to compile, and the `vendor.compilePackages` to give the distributor. |
-| `vendor.strict=true` in CI | Two copies of a library on the runtime classpath fail the build. |
+Run `./gradlew benchmarkSmoke` for a quick check. Use `./gradlew benchmarkFull`
+to replace the recorded results and regenerate the tables.
 
-Everything else has a safe default.
+[Methodology](site/benchmarks.md) and [runner](gradle/tools/Benchmarks.groovy). Local ZIP timings include verification.
+
+<!-- timings -->
+
+| SDK | Compile flat → bundle | Flat clean | Bundle clean | Flat repeat | Bundle repeat |
+| --- | --- | --- | --- | --- | --- |
+| 10 | 10 → 5 | 1.44 [1.27–1.85] | 3.42 [2.92–3.79] | 1.24 [1.20–1.45] | 1.38 [1.34–1.52] |
+| 100 | 100 → 50 | 1.71 [1.66–2.17] | 4.92 [4.46–6.68] | 1.66 [1.47–1.78] | 1.70 [1.53–2.01] |
+| 200 | 200 → 100 | 1.66 [1.56–2.09] | 5.23 [4.60–5.62] | 1.34 [1.22–1.51] | 1.51 [1.36–1.72] |
+
+Times show the median [Q1–Q3] in seconds unless labelled otherwise. The brackets span the middle half of observations (IQR).
+
+Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386-64bit-Mach-O · openjdk version "21.0.7" 2025-04-15 LTS · Gradle 9.9.4
+
+Bundle times use the checkout. Clean builds include verification, unpacking and repository setup. On unchanged builds the middle halves of the two timing distributions overlap at every size. The benefit is a reviewed compile boundary shared across projects.
+
+<!-- /timings -->
+
+The app directly uses half of each SDK. The bundle keeps the full runtime
+while limiting the compile classpath. [Read the timings and limitations](site/benchmarks.md)
+or [see why teams adopt it](site/why.md).
+
+## Choosing a dependency source
+
+| Approach | Best fit | Work you own |
+|---|---|---|
+| fileTree | One or two standalone JARs | Filtering and upgrade checks |
+| Maven repository | Published coordinates | Metadata for unpublished libraries |
+| Artifactory or Nexus | Shared hosting | Service and publication |
+| Vendor ZIP | Folder deliveries with mixed provenance | Review inferred graph and pins |
+
+[Full comparison](site/comparison.md) · [Site preview instructions](site/BUILD.txt)
+
+## Compatibility
+
+| TestKit Gradle | Java 17 and 21 | DSL and features |
+|---|---|---|
+| 8.11.1 (floor) | integrationTestGradleMin | Kotlin, Groovy, configuration cache, Isolated Projects |
+| 8.14.9 (8.x) | integrationTestGradle8 | Kotlin, Groovy, configuration cache, Isolated Projects |
+| 9.9.4 (9.x) | integrationTestGradle9 | Kotlin, Groovy, configuration cache, Isolated Projects |
+
+[CI build jobs](.github/workflows/ci.yml) pair each TestKit JDK with Linux, macOS and Windows.
+These are configured checks. See [run results](https://github.com/brain-lv/gradle-vendor-plugin/actions/workflows/ci.yml) for passing commits.
+The consumer also requires Gradle 8.11 or newer. Older versions are unsupported.
 
 ## Documentation
 
 | Guide | What is in it |
 | ----- | ----- |
+| [Artifact recognizer](docs/recognizer.md) | Identify a JAR offline or search Maven Central, JFrog Artifactory or your own index from Java, Kotlin or the CLI. |
 | [Distributor](docs/distributor.md) | Setup in Kotlin and Groovy DSL, categories, how coordinates are chosen, the compile classpath, what goes into the ZIP, slim JARs, Gradle plugins in the vendor folder, fixing dependencies by hand, cycles, build cache. |
 | [Consumer](docs/consumer.md) | Setup, local overrides, keeping files out of Git, Isolated Projects, several vendors in one build, clashes with your own dependencies. |
 | [Patcher](docs/patcher.md) | Step types, failure messages, making and refreshing patches. |
+| [Dependabot](docs/dependabot.md) | Submit resolved dependencies or a CycloneDX snapshot and respond to alerts. |
 | [Delivery checks](docs/delivery-checks.md) | The HTML report, missing classes, Java versions, SBOM and checksums, Maven Central verification, licence policy, signing. |
 | [Reference](docs/reference.md) | Every property and DSL option, every task, every error message and what to do about it. |
 | [Troubleshooting](docs/troubleshooting.md) | Start from what you see: a wrong value, a missing jar or class, a wrong group, a failed download, a slow build. |
@@ -177,3 +253,14 @@ AI assistants are welcome to help people use these plugins as this README and th
 ## License
 
 [Mozilla Public License 2.0](LICENSE).
+
+## Support this project
+
+GitHub Sponsors and Ko-fi are planned. Funding would support CI, testing
+on real SDKs and maintenance time. For now, [share a reproducible example](https://github.com/brain-lv/gradle-vendor-plugin/issues)
+with synthetic JARs.
+
+A future company tier could include a logo, priority issue triage and a quarterly roadmap call. These are proposals. All plugin features remain available to everyone.
+
+[Migration and rollback](site/migration.md) · [Roadmap](ROADMAP.md) ·
+[Changes](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)

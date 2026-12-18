@@ -95,6 +95,12 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
     @get:Input
     abstract val groupRules: ListProperty<GroupRule>
 
+    @get:Input
+    abstract val mavenExclude: Property<String>
+
+    @get:Input
+    abstract val mavenExcludeLicenses: Property<String>
+
     /** Package prefixes (`com.vendor`) of the jars that are compiled against; empty means all jars are. */
     @get:Input
     abstract val compilePackages: ListProperty<String>
@@ -212,7 +218,12 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
     @get:LocalState
     abstract val scanCacheDir: DirectoryProperty
 
+    @get:Input abstract val strictDuplicates: Property<Boolean>
+
     init {
+        strictDuplicates.convention(false)
+        mavenExclude.convention("")
+        mavenExcludeLicenses.convention("")
         scanCacheDir.convention(project.layout.buildDirectory.dir("vendor/scan-cache"))
         defaultOrg.convention("lv.brain.vendor")
         defaultVersion.convention("1.0.0")
@@ -303,7 +314,7 @@ abstract class ResolveModuleDependenciesTask : DefaultTask() {
         }
 
         val identities = identitiesFile.orNull?.asFile?.let(JarIdentities::read).orEmpty()
-        val inventory = VendorInventory.build(selection, defaultOrg.get(), defaultVersion.get(), groupRules.get(), logs.logger(VendorLogs.IDENTITY), identities)
+        val inventory = VendorInventory.build(selection, defaultOrg.get(), defaultVersion.get(), groupRules.get(), logs.logger(VendorLogs.IDENTITY), identities, RecognitionEngine.MavenExclusions(mavenExclude.get(), mavenExcludeLicenses.get()), strictDuplicates.get())
         val classExcludes = ClassExcludes(dependencyExcludeClasses.get() + ignoreClasses.get())
         val versionExcludes = ClassExcludes(ignoreClasses.get())
         val jarExcludes = JarExcludes(dependencyExcludeJars.get(), rootDir.name)

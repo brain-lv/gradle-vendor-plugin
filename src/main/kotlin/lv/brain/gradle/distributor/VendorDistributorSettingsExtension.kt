@@ -18,6 +18,45 @@ import org.gradle.api.provider.Property
 import java.io.File
 import javax.inject.Inject
 
+class ModuleFixes internal constructor(private val fixes: DependencyFixesSpec, private val name: String) {
+    fun dependsOn(vararg targets: String) = fixes.add(*targets.map { "$name->$it" }.toTypedArray())
+    fun exclude(vararg targets: String) = fixes.remove(*targets.map { "$name->$it" }.toTypedArray())
+}
+
+class LibraryRule {
+    var group: String = ""
+    var license: String? = null
+    var privateLibrary: Boolean = false
+}
+
+// Plain nested DSL objects are not decorated by Gradle. Delegate Groovy blocks
+// explicitly, keeping the caller's closure unchanged.
+private fun <T : Any> nested(block: groovy.lang.Closure<*>): Action<T> = Action {
+    val copy = block.rehydrate(this, block.owner, block.thisObject)
+    copy.resolveStrategy = groovy.lang.Closure.DELEGATE_FIRST
+    if (copy.maximumNumberOfParameters == 0) copy.call() else copy.call(this)
+}
+
+class LibraryRules internal constructor(private val rules: GroupRulesSpec) {
+    fun match(pattern: String, configure: groovy.lang.Closure<*>) = match(pattern, nested<LibraryRule>(configure))
+
+    fun match(pattern: String, configure: Action<in LibraryRule>) {
+        val spec = LibraryRule()
+        configure.execute(spec)
+        require(pattern.isNotBlank() && '/' !in pattern && spec.group.isNotBlank()) {
+            "libraries.match requires a filename pattern and a group."
+        }
+        val regex = pattern.split('*').joinToString(".*") { Regex.escape(it) }
+        rules.file(regex, spec.group, if (spec.privateLibrary) "vendor-private" else null, spec.license)
+    }
+}
+
+class DeliveryPolicy internal constructor(val strict: Property<Boolean>, private val denied: MutableList<String>) {
+    fun denyLicenses(vararg patterns: String) {
+        denied.addAll(patterns)
+    }
+}
+
 /**
  * Selects the jars of one category inside `vendorDistributor { category("<name>") { ... } }`.
  *
@@ -103,6 +142,12 @@ open class DependencyFixesSpec {
     fun remove(vararg entries: String) {
         removes.addAll(entries)
     }
+
+    fun module(name: String, configure: groovy.lang.Closure<*>) = module(name, nested<ModuleFixes>(configure))
+
+    fun module(name: String, configure: Action<in ModuleFixes>) {
+        configure.execute(ModuleFixes(this, name))
+    }
 }
 
 /**
@@ -128,8 +173,8 @@ open class GroupRulesSpec {
      * @param regex matched against the whole file name, such as `^(spring-[a-z-]+)-(\d.*)\.jar$`.
      */
     @JvmOverloads
-    fun file(regex: String, group: String, origin: String? = null) {
-        rules += parse("file(\"$regex\", ...)", "$regex -> ${target(group, origin)}")
+    fun file(regex: String, group: String, origin: String? = null, license: String? = null) {
+        rules += parse("file(\"$regex\", ...)", "$regex -> ${target(group, origin, license)}")
     }
 
     /**
@@ -137,20 +182,21 @@ open class GroupRulesSpec {
      * name and version come from the file name.
      */
     @JvmOverloads
-    fun packages(packages: List<String>, group: String, origin: String? = null) {
-        rules += parse("packages(${packages.joinToString()}, ...)", "${GroupRule.PACKAGE_PREFIX}${packages.joinToString(",")} -> ${target(group, origin)}")
+    fun packages(packages: List<String>, group: String, origin: String? = null, license: String? = null) {
+        rules += parse("packages(${packages.joinToString()}, ...)", "${GroupRule.PACKAGE_PREFIX}${packages.joinToString(",")} -> ${target(group, origin, license)}")
     }
 
     /** [packages] for one package. */
     @JvmOverloads
-    fun packages(pkg: String, group: String, origin: String? = null) = packages(listOf(pkg), group, origin)
+    fun packages(pkg: String, group: String, origin: String? = null, license: String? = null) = packages(listOf(pkg), group, origin, license)
 
     /** A rule written as a `vendor.rule.<n>` value: `<regex> -> <group> [origin]` or `package:<packages> -> <group> [origin]`. */
     fun add(rule: String) {
         rules += parse("add(\"$rule\")", rule)
     }
 
-    private fun target(group: String, origin: String?) = group.trim() + (origin?.let { " ${it.trim()}" } ?: "")
+    private fun target(group: String, origin: String?, license: String?) =
+        group.trim() + (origin?.let { " ${it.trim()}" } ?: "") + (license?.let { " license=${it.trim()}" } ?: "")
 
     private fun parse(where: String, raw: String): GroupRule =
         runCatching { GroupRule.parse("rules { $where }", raw) }.getOrElse { throw org.gradle.api.GradleException(it.message ?: "Invalid rule $where", it) }
@@ -173,6 +219,14 @@ open class GroupRulesSpec {
  * ```
  */
 open class VendorDistributorSettingsExtension @Inject constructor(objects: ObjectFactory) {
+    val version: Property<String> = objects.property(String::class.java)
+    internal val denied = mutableListOf<String>()
+
+    fun bundle(name: String, configure: Action<in CategorySpec>) = category(name, configure)
+
+    fun libraries(configure: Action<in LibraryRules>) = configure.execute(LibraryRules(groupRules))
+
+    fun checks(configure: Action<in DeliveryPolicy>) = configure.execute(DeliveryPolicy(strict, denied))
     /**
      * Whether smaller `-slim.jar` copies of the jars are generated for compilation.
      * The original jars are still used at runtime and in tests. Defaults to `vendor.slimJars`, otherwise `false`.

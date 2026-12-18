@@ -1,0 +1,21 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
+version = 1
+
+# Preserve exact fixture bytes, generated metadata, images and machine-readable data.
+[[annotations]]
+path = [
+    "benchmarks/download.json",
+    "benchmarks/results.json",
+    "gradle/verification-metadata.xml",
+    "gradle/wrapper/gradle-wrapper.properties",
+    "samples/03-patched/internal-patches/**",
+    "site/maven-diff.png",
+    "site/report.png",
+]
+SPDX-FileCopyrightText = "2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>"
+SPDX-License-Identifier = "MPL-2.0"

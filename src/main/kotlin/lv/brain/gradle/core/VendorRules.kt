@@ -17,12 +17,13 @@ import java.io.Serializable
  * @property origin `open-source` for a public open-source library, `vendor-public` for vendor code that is published in a
  *   public repository, `vendor-private` for vendor code that is not, or `null` when not said.
  */
-data class GroupRule(
+data class GroupRule @JvmOverloads constructor(
     val regex: Regex,
     val group: String,
     val origin: String? = null,
     /** Packages (`com.acme.engine`): the rule takes a jar with classes in one of them or below; [regex] is not used then. */
-    val packages: List<String> = emptyList()
+    val packages: List<String> = emptyList(),
+    val license: String? = null
 ) : Serializable {
     /** The rule as written: the file name regex, or `package:<packages>`. */
     val pattern: String get() = if (packages.isEmpty()) regex.pattern else PACKAGE_PREFIX + packages.joinToString(",")
@@ -74,11 +75,14 @@ data class GroupRule(
                 "Invalid rule '$key=$raw'. Expected format: <regex> -> <group> [open-source|vendor-public|vendor-private], " +
                     "or package:<package>[,<package>...] -> <group> [...]"
             }
-            val target = parts[1].split(Regex("\\s+"))
+            val target = parts[1].split(Regex("\\s+")).toMutableList()
+            val license = if (target.size > 1 && target.last().startsWith("license=")) target.removeAt(target.lastIndex).substringAfter('=') else null
             val origin = target.getOrNull(1)?.lowercase()?.let { ORIGIN_ALIASES[it] ?: it }
-            require(target.size <= 2 && (origin == null || origin in ORIGINS)) {
-                "Invalid rule '$key=$raw': after the group only open-source (a public open-source library), vendor-public " +
-                    "(vendor code published in a public repository) or vendor-private (vendor code that is not published) may follow."
+            require(target.size <= 2 && (origin == null || origin in ORIGINS) &&
+                (license == null || license.matches(Regex("[A-Za-z0-9][A-Za-z0-9.+_-]*")))
+            ) {
+                "Invalid rule '$key=$raw': after the group use optional open-source, vendor-public or vendor-private " +
+                    "and an optional licence identifier, for example license=LicenseRef-Proprietary."
             }
             if (parts[0].startsWith(PACKAGE_PREFIX)) {
                 val packages = parts[0].removePrefix(PACKAGE_PREFIX).split(',').map { it.trim().removeSuffix(".*").removeSuffix(".") }
@@ -86,9 +90,9 @@ data class GroupRule(
                 require(packages.isNotEmpty() && packages.all { PACKAGE.matches(it) }) {
                     "Invalid rule '$key=$raw': after package: give one or more package names, comma separated (package:com.acme.engine -> com.acme)."
                 }
-                return GroupRule(NEVER, target[0], origin, packages)
+                return GroupRule(NEVER, target[0], origin, packages, license)
             }
-            return GroupRule(Regex(parts[0]), target[0], origin)
+            return GroupRule(Regex(parts[0]), target[0], origin, license = license)
         }
     }
 }

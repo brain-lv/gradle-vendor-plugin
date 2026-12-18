@@ -82,7 +82,10 @@ class DeliveryFeaturesTest {
         assertTrue("id=\"m-acme-api\"" in html && "id=\"m-commons-lite\"" in html, html)
         assertTrue("com.acme.Api references org.lite.Lite" in html, html)
         assertTrue("packages of classes that vendor jars use but no jar has" in html && "org.slf4j" in html, html)
-        assertTrue("<script>" in html && "http" !in html.substringAfter("<body>"), "the page needs no network")
+        // The guide is an explicit user navigation. No network resources may load on opening the page.
+        val guide = "<a href=\"https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/dependabot.md#respond-to-an-alert\">Respond to a Dependabot alert</a>"
+        assertTrue(guide in html, html)
+        assertTrue("<script>" in html && "http" !in html.substringAfter("<body>").replace(guide, ""), "the page needs no network")
     }
 
     @Test
@@ -190,6 +193,33 @@ class DeliveryFeaturesTest {
 
         assertEquals(listOf("acme-api-1.0.jar", "commons-lite-3.8.jar"), classpath(output, "RUNTIME"), output)
         assertEquals(listOf("acme-api-1.0.jar", "commons-lite-3.8.jar"), classpath(output, "COMPILE"), output)
+    }
+
+    @Test
+    fun extensionCheckTracksParallelVersionsAndRemovedClasses() {
+        createSdk()
+        fun version(v: String, type: String) {
+            SyntheticJars.write(File(sdk, "vendor/lib/extra-$v.jar"), mapOf("$type.class" to SyntheticJars.clazz(type)))
+        }
+        version("1.0", "removed/Api")
+        version("2.0", "kept/Api")
+        GradleEnv.build(sdk, "packageVendorDistribution", "--offline")
+        File(sdk, "build/distributions/vendor-sdk-2026.1.0.zip").copyTo(File(sdk, "previous.zip"))
+        File(sdk, "vendor/lib/extra-1.0.jar").delete()
+        version("3.0", "newer/Api")
+        SyntheticJars.write(File(sdk, "extensions/use.jar"), mapOf("example/Use.class" to SyntheticJars.clazz("example/Use", bodyUses = "removed/Api")))
+        File(sdk, "patches.txt").writeText("<review>")
+        val args = arrayOf("checkVendorCompatibility", "--baseline=previous.zip", "-Pvendor.extensions=extensions",
+            "-Pvendor.patchReport=patches.txt", "--offline", "--configuration-cache")
+        GradleEnv.build(sdk, *args)
+        val html = File(sdk, "build/reports/vendor-compatibility/index.html").readText()
+        assertTrue(listOf("extra:1.0", "extra:3.0", "class removed.Api", "use.jar", "&lt;review&gt;").all { it in html }, html)
+        assertTrue("extra:2.0" !in html && "<review>" !in html, html)
+        GradleEnv.build(sdk, "simulateVendorUpgrade", "--baseline=previous.zip", "--offline")
+        val plan = File(sdk, "build/reports/vendor-upgrade/index.html").readText()
+        assertTrue("Bundle impact" in plan && "extra:3.0" in plan, plan)
+        val failure = GradleEnv.buildAndFail(sdk, *args, "-Pvendor.failOnImpact=true").output
+        assertTrue("Removed SDK references" in failure, failure)
     }
 
     @Test

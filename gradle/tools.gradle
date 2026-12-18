@@ -1,0 +1,93 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+ */
+
+// Keep development dependencies out of the plugin's published classpath.
+def runtime = configurations.create('toolRuntime') { canBeConsumed = false }
+def markdown = configurations.create('siteMarkdown') { canBeConsumed = false }
+dependencies {
+    toolRuntime localGroovy()
+    siteMarkdown 'org.commonmark:commonmark-ext-gfm-tables:0.24.0'
+}
+
+def toolJava = javaToolchains.launcherFor {
+    languageVersion = JavaLanguageVersion.of(JavaVersion.current().majorVersion as int)
+}
+def offline = gradle.startParameter.offline
+def tool = { String name, String script, String help ->
+    tasks.register(name, JavaExec) {
+        group = 'Vendor development'
+        description = help
+        javaLauncher = toolJava
+        classpath = runtime + files('gradle/tools')
+        mainClass = 'groovy.ui.GroovyMain'
+        args "gradle/tools/${script}.groovy", name
+        systemProperty 'tools.offline', offline
+        systemProperty 'file.encoding', 'UTF-8'
+        maxHeapSize = '384m'
+    }
+}
+
+// A nested wrapper cannot lock the outer Gradle project's build directory.
+def checkout = tasks.register('prepareToolCheckout', Sync) {
+    from('.') {
+        include 'src/main/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', 'LICENSE'
+        exclude 'gradle/**/.gradle/**', 'gradle/**/build/**'
+    }
+    into layout.buildDirectory.dir('tools/checkout')
+    preserve { include 'build/**', '.gradle/**', '.kotlin/**' }
+}
+def simple = tool('sampleSimple', 'Samples', 'Run the client demo and print its report link.')
+def enterprise = tool('sampleEnterprise', 'Samples', 'Build the strict client and server sample.')
+def patched = tool('samplePatched', 'Samples', 'Exercise three patches and a simulated upgrade.')
+def boundary = tool('sampleBoundary', 'Samples', 'Prove the enterprise compile boundary and runtime access.')
+boundary.configure { dependsOn enterprise }
+enterprise.configure { mustRunAfter simple }
+patched.configure { mustRunAfter simple, enterprise, boundary }
+tasks.register('samples') {
+    group = 'Vendor development'
+    description = 'Run all three numbered demos and the extension boundary check.'
+    dependsOn simple, boundary, patched
+}
+def smoke = tool('benchmarkSmoke', 'Benchmarks', 'Exercise one 10-JAR trial in build/smoke.')
+def measure = tool('benchmarkBuilds', 'Benchmarks', 'Measure 10, 100 and 200 JAR builds.')
+def downloads = tool('benchmarkDownloads', 'Benchmarks', 'Measure pinned loopback transfers using benchmarkBuilds fixtures.')
+def online = tasks.register('requireBenchmarkNetwork') {
+    doLast {
+        if (offline) throw new GradleException('Fresh loopback transfers require online mode. Use ./gradlew benchmarkBuilds --offline for local timings.')
+    }
+}
+def render = tool('benchmarkRender', 'Render', 'Regenerate Markdown tables from the committed JSON files.')
+def verifyTables = tool('benchmarkCheck', 'Render', 'Fail on invalid data or stale benchmark tables.')
+[simple, enterprise, patched, boundary, smoke, measure, downloads].each { provider ->
+    provider.configure { dependsOn checkout }
+}
+[smoke, measure, downloads].each { provider ->
+    provider.configure { mustRunAfter simple, enterprise, patched, boundary }
+}
+measure.configure { mustRunAfter online, smoke }
+downloads.configure {
+    dependsOn online
+    mustRunAfter measure, smoke
+}
+render.configure { mustRunAfter measure, downloads }
+verifyTables.configure { mustRunAfter render, measure, downloads }
+tasks.register('benchmarkFull') {
+    group = 'Vendor development'
+    description = 'Measure builds and downloads and refresh all published benchmark files.'
+    dependsOn measure, downloads, render
+}
+def site = tool('siteBuild', 'Site', 'Build Pages and check links, headings and metadata.')
+def docsVersion = project.version.toString()
+site.configure {
+    systemProperty 'site.version', docsVersion
+    classpath += markdown
+    mustRunAfter render
+}
+tool('sitePreview', 'Preview', 'Serve the checked site on http://127.0.0.1:8000/').configure { dependsOn site }
+tool('releaseNotes', 'ReleaseNotes', 'Extract release notes from PR_BODY into build/release-notes.md.').configure {
+    environment 'PR_BODY', providers.environmentVariable('PR_BODY').getOrElse('')
+}

@@ -1,0 +1,90 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+ */
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import groovy.xml.XmlSlurper
+
+// This independent build can start even when a new root plugin lacks verification metadata.
+def repo = file('../..')
+def work = new File(repo, 'build/verification-refresh')
+def checkout = new File(work, 'checkout')
+def previous = new File(repo, 'gradle/verification-metadata.xml')
+def generated = new File(checkout, 'gradle/verification-metadata.xml')
+def cleanup = tasks.register('cleanVerificationHome', Delete) { delete new File(work,'gradle-home') }
+def copySources = tasks.register('copyVerificationSources', Sync) {
+    dependsOn cleanup
+    from(repo) {
+        include 'src/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', 'LICENSE'
+        exclude 'gradle/maintenance/**', 'gradle/verification-metadata.xml'
+    }
+    into checkout
+}
+
+def generate = tasks.register('generateVerificationMetadata', Exec) {
+    dependsOn copySources
+    workingDir checkout
+    def windows = File.separator == '\\'
+    def wrapper = windows ? ['cmd.exe','/d','/c',new File(repo,'gradlew.bat')] : [new File(repo,'gradlew')]
+    commandLine wrapper + ['-g', new File(work,'gradle-home'), '--no-daemon', '--write-verification-metadata','sha256',
+        'spotlessCheck','compileKotlin','compileTestKotlin','shadowJar','validatePlugins','jacocoTestKitAgent',
+        'generatePomFileForPluginMavenPublication','generateMetadataFileForPluginMavenPublication',
+        'test','--tests','*KotlinStdlibFloorTest*','jacocoTestReport','jacocoTestKitReport','sonarResolver','help']
+}
+
+abstract class CheckMetadata extends DefaultTask {
+    @InputFile abstract RegularFileProperty getBaseline()
+    @InputFile abstract RegularFileProperty getCandidate()
+
+    static Map hashes(File file) {
+        def xml = new XmlSlurper().parse(file)
+        def result = [:]
+        xml.components.component.each { component ->
+            def id = [component.@group, component.@name, component.@version]*.text().join(':')
+            component.artifact.each { artifact ->
+                def key = id + ':' + artifact.@name.text()
+                def sums = artifact.sha256.collect { it.@value.text() }.toSet()
+                if (sums.empty || sums.any { !(it ==~ /[0-9a-f]{64}/) }) {
+                    throw new GradleException("Missing or invalid SHA-256 for $key")
+                }
+                result[key] = sums
+            }
+        }
+        if (!result) throw new GradleException("No checksums found in $file")
+        result
+    }
+
+    @TaskAction void checkHashes() {
+        def old = hashes(baseline.get().asFile)
+        def fresh = hashes(candidate.get().asFile)
+        def changed = fresh.keySet().intersect(old.keySet()).findAll { old[it] != fresh[it] }
+        if (changed) throw new GradleException("Previously verified checksums changed. Inspect before accepting:\n" + changed.sort().join('\n'))
+        ['Added':fresh.keySet() - old.keySet(), 'Removed':old.keySet() - fresh.keySet()].each { label, keys ->
+            def versions = keys.collect { it.substring(0, it.lastIndexOf(':')) }.unique().sort()
+            logger.lifecycle(label + ' component versions: ' + versions.size())
+            versions.each { logger.lifecycle("  $it") }
+        }
+    }
+}
+
+tasks.register('checkVerificationMetadata', CheckMetadata) {
+    baseline.set(previous)
+    candidate.set(file(providers.gradleProperty('candidate').getOrElse(previous.absolutePath)))
+}
+
+def checkFresh = tasks.register('checkFreshMetadata', CheckMetadata) {
+    dependsOn generate
+    baseline.set(previous)
+    candidate.set(generated)
+}
+tasks.register('updateVerificationMetadata') {
+    dependsOn checkFresh
+    description = 'Regenerate dependency verification in a clean checkout and reject changed checksums.'
+    doLast {
+        Files.move(generated.toPath(), previous.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}

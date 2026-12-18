@@ -7,6 +7,8 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.consumer.VendorCatalog
+import lv.brain.gradle.core.VendorModuleRef
 import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedDep
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedModule
@@ -75,6 +77,25 @@ class CompileClosureAndIdentityTest {
     )
 
     @Test
+    fun `catalog aliases are deterministic for duplicate artifacts, multiple versions and reserved names`() {
+        val modules = listOf(
+            module("util", emptyList()),
+            module("util", emptyList()).copy(version = "2"),
+            module("util", emptyList()).copy(groupId = "other"),
+            module("commons-lang3", emptyList()),
+            module("class", emptyList()),
+            module("42", emptyList())
+        )
+        val refs = modules.map { VendorModuleRef(it.groupId, it.artifactId, it.version) }
+        val aliases = VendorCatalog.aliases(refs)
+        assertEquals(aliases, VendorCatalog.aliases(refs.reversed()))
+        assertEquals(
+            listOf("commonsLang3", "gUtilV1", "gUtilV2", "lib42", "libClass", "otherUtil"),
+            aliases.keys.toList()
+        )
+    }
+
+    @Test
     fun `a bundle lists only the modules no other module of the bundle brings in`() {
         val modules = listOf(
             module("app", listOf("core", "util")),
@@ -141,6 +162,7 @@ class CompileClosureAndIdentityTest {
     @Test
     fun `artifactory urls are recognised`() {
         assertEquals("https://acme.jfrog.io/artifactory", IdentifyRepository.artifactoryBase("https://acme.jfrog.io/artifactory/maven-virtual/"))
+        assertEquals("https://artifactory.example.com/artifactory", IdentifyRepository.artifactoryBase("https://artifactory.example.com"))
         assertEquals(true, IdentifyRepository.isArtifactory("https://repo.acme.com/artifactory/libs"))
         assertEquals(true, IdentifyRepository.isArtifactory("https://acme.jfrog.io/libs"))
         assertEquals(false, IdentifyRepository.isArtifactory("https://repo.maven.apache.org/maven2"))

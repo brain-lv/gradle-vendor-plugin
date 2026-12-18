@@ -1,13 +1,25 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Reference
 
 [← Back to the README](../README.md)
 
 Every property, DSL option, task and error message of the plugins.
 
+## Shared defaults and overrides
+
+Both settings plugins accept `vendor.defaultsFile`, an optional trusted local file relative to the settings directory. Its values have the lowest priority. See [everyday commands and Kotlin/Groovy examples](everyday.md) for `version`, `bundle`, `libraries.match`, `checks.denyLicenses`, `dependencies.module` and project `vendor.alignment`.
+
 ## Distributor properties (`vendor.properties`)
 
 Most setups need only the six **basic** keys. The **advanced** ones are grouped by what they are for. Every key can
-also be set in `settings.gradle(.kts)`, see [The settings block](#the-settings-block-vendordistributor-). A key the
+also be set in `settings.gradle(.kts)`, see [The settings block](#distributor-settings). A key the
 plugin does not know gets a warning that names the closest known key (`Unknown key vendor.compilePackage, did you mean
 vendor.compilePackages?`).
 
@@ -20,7 +32,7 @@ vendor.compilePackages?`).
 | `vendor.jarGroup` | `jarGroup` | — | *(required)* | Base group of the JARs whose group could not be recovered (no pom, rule, search hit or group in the manifest): they become `<jarGroup>.<category>:<name>:<version>`, and the Maven check never looks them up. |
 | `vendor.dir` | `vendorDir` | `VENDOR_DIR` | `vendor` | Directory containing the vendor JARs to scan. |
 | `vendor.category.<name>` | `category("<name>") { include(...) }` | — | — | Comma-separated Ant-style patterns (relative to `vendor.dir`) assigning jars to a category; same rules as `include(...)`. A jar goes to the first category that matches it; a catch-all category (`**`, such as `vendor.category.misc=**`) only takes the jars no other category matches. At least one category is required (`vendor.category.core=**` puts every jar into one bundle); jars that match none are not scanned and are left out with a warning. |
-| `vendor.rule.<n>` | — | — | — | Regex rule `<regex> -> <group> [open-source\|vendor-public\|vendor-private]` for JARs without Maven metadata, on the file name; or `package:<package>[,<package>...] -> <group> [...]` for the JARs with classes in those packages (or below); it wins over the manifest. Rules are tried in the alphabetical order of their keys (`vendor.rule.10` comes before `vendor.rule.2`). See [How a jar's `group:artifact:version` is chosen](distributor.md#how-a-jars-groupartifactversion-is-chosen). |
+| `vendor.rule.<n>` | — | — | — | Regex rule `<regex> -> <group> [open-source\|vendor-public\|vendor-private] [license=ID]` for JARs without Maven metadata, on the file name; or `package:<package>[,<package>...] -> <group> [...]` for the JARs with classes in those packages (or below); it wins over the manifest. Rules are tried in the alphabetical order of their keys (`vendor.rule.10` comes before `vendor.rule.2`). See [How a jar's `group:artifact:version` is chosen](distributor.md#how-a-jars-groupartifactversion-is-chosen). |
 | `vendor.compilePackages` | `compilePackages` | — | *(not set)* | Package prefixes (comma separated, `com.vendor`) whose jars are compiled against. Every other jar is runtime only, except jars that the public API of a compile jar needs. Not set: all jars are on the compile classpath. |
 | `vendor.identify` | `identify` | `VENDOR_IDENTIFY` | `off` | `off`, `central` (Maven Central's search), `settings` (the first Artifactory repository of `settings.gradle(.kts)`, with its credentials) or the URL of an Artifactory (`https://acme.jfrog.io/artifactory`, or a repository URL below it). `identifyVendorJars` then looks up the jars without Maven metadata by SHA-1, then by file name, and `resolveVendorModules` uses the coordinates it finds. `true` means `central`. See [Identifying jars in a repository](distributor.md#identifying-jars-in-a-repository-vendoridentify). |
 
@@ -50,11 +62,17 @@ vendor.compilePackages?`).
 | Property | DSL | Env variable | Default | Description |
 | ----- | ----- | ----- | ----- | ----- |
 | `vendor.strict` | `strict` | `VENDOR_STRICT` | `false` | Every check fails the build instead of warning: missing classes, the module path check, jars without a licence, `vendor.pomCheck=warn`, and the `differs`, `dependencies` and `licenses` findings of `verifyVendorAgainstMaven`. Meant for CI. |
-| `vendor.checks.off` | `checksOff` | `VENDOR_CHECKS_OFF` | *(not set)* | Checks that do not run, comma separated: `missingClasses`, `jpms`, `licenses` (jars without a licence), `pom`, `maven` (no finding of `verifyVendorAgainstMaven` fails the build). |
+| `vendor.checks.off` | `checksOff` | `VENDOR_CHECKS_OFF` | *(not set)* | Checks that do not run, comma separated: `missingClasses`, `jpms`, `licenses` (jars without a licence), `pom`, `maven` (defaults Maven verification to off). |
 | `vendor.missingClasses.scope` | — | — | `vendor` | `vendor`: classes that only open-source jars use are only counted; `all`: they are reported like the others. |
 | `vendor.licenses.allow` | — | — | *(not set)* | Licence patterns a jar may have (SPDX ids or names, `*` wildcard). See [Licence policy](delivery-checks.md#licence-policy). |
 | `vendor.licenses.deny` | — | — | *(not set)* | Licence patterns no jar may have. |
-| `vendor.mavenCheck.url` | — | `VENDOR_MAVEN_CHECK_URL` | Maven Central | The repository `verifyVendorAgainstMaven` compares with. |
+| `vendor.verify.repository` | — | `VENDOR_VERIFY_REPOSITORY` | legacy URL or Central | [Reference repository root](maven-verification.md), including Artifactory or Nexus. |
+| `vendor.verify.mode` | — | `VENDOR_VERIFY_MODE` | warn | Strict fails on unapproved changes and unavailable comparisons. Off skips comparison only. [Control identification separately](maven-verification.md#disable-both-remote-lookups). |
+| `vendor.verify.allow` | — | `VENDOR_VERIFY_ALLOW` | empty | Semicolon-separated [approvals](maven-verification.md#approve-a-specific-change) with GAV, exact hash, reason, ticket and UTC expiry. |
+| `vendor.verify.username`, `vendor.verify.password` | — | `VENDOR_VERIFY_USERNAME`, `VENDOR_VERIFY_PASSWORD` | empty | Basic authentication via personal Gradle properties or environment only. |
+| `vendor.maven.excludeLicenses` | — | `VENDOR_MAVEN_EXCLUDE_LICENSES` | empty | Skip remote search and verification for [locally known licences](maven-verification.md#keep-vendor-jars-local). Comma-separated names and SPDX patterns, `*` wildcard. |
+| `vendor.maven.exclude` | — | `VENDOR_MAVEN_EXCLUDE` | empty | Comma-separated filename or `group:artifact` patterns. [Keep matches out of search and verification](maven-verification.md#keep-vendor-jars-local). |
+| `vendor.mavenCheck.url` | — | `VENDOR_MAVEN_CHECK_URL` | Maven Central | Legacy comparison repository. Prefer `vendor.verify.repository`, which takes precedence. |
 
 ### Advanced: packaging
 
@@ -92,7 +110,7 @@ These apply to the requests the distributor tasks make themselves: `identifyVend
 | `vendor.http.trustCerts` | `VENDOR_HTTP_TRUST_CERTS` | — | Root certificates trusted in addition to the JDK's, comma separated: PEM files (one or several certificates), DER files, or `.jks` / `.p12` / `.pfx` trust stores. For a company proxy that inspects TLS. |
 | `vendor.http.trustStorePassword` | `VENDOR_HTTP_TRUST_STORE_PASSWORD` | — | Password of the trust stores of `vendor.http.trustCerts`: only `-P` or the environment variable. |
 
-## The settings block (`vendorDistributor { }`)
+## Distributor settings
 
 Every key of the tables can be given in `settings.gradle(.kts)` with `property(...)`; the most used ones also have a
 typed DSL name (the DSL column).
@@ -120,7 +138,14 @@ Categories of `category(...)` come before those of the files.
 | `vendor.version` | `VENDOR_VERSION` | *(required)* | Version of the vendor SDK to download/resolve. |
 | `vendor.url` | `VENDOR_URL` | — | Download URL template (supports `{version}` placeholder). |
 | `vendor.authToken` | `VENDOR_AUTH_TOKEN` | — | Optional HTTP Basic auth token for private artifact servers. |
-| `vendor.allowInsecureProtocol` | — | Auto (`true` for `http://`) | Allows plain HTTP URLs in Gradle 8+. |
+| `vendor.verify` | — | true | Require a pin or public key on downloads. False permits missing pins only. Configured checks always run. |
+| `vendor.alignment.mode` | — | `vendor` | `vendor`, `prefer`, `report` or `off`. See [version selection](consumer.md#review-version-selection). |
+| `vendor.alignment.downgrade` | — | `warn` | `warn`, `fail` or `allow` for alignment to a lower dotted numeric version. |
+| `vendor.alignment.exclude` | — | empty | Comma-separated group:artifact globs. A star matches any sequence. |
+| `vendor.alignVersions` | — | `true` | [Align matching requests](consumer.md#automatic-bundle-version-alignment) to the SDK bundles on each classpath. Set `false` for standard Gradle resolution. Applies to all distributions. |
+| `vendor.catalog` | — | unset | [Create a bundle-scoped catalog](consumer.md#use-the-sdk-version-catalog) under this name. Use `vendor.<name>.catalog` for a named distribution. |
+| `vendor.allowHttp` | — | false | Allow HTTP with a warning. Does not waive verification. |
+| `vendor.allowInsecureProtocol` | — | restricted | Legacy false vetoes HTTP. True alone never permits HTTP. |
 | `vendor.cacheMode` | `VENDOR_CACHE_MODE` | `gradle` | `gradle` (`~/.gradle/caches/vendor-sdk`) or `project` (`.vendor/`). |
 | `vendor.localZip` | `VENDOR_LOCAL_ZIP` | — | Local ZIP file path override (skips remote download). |
 | `vendor.localDir` | `VENDOR_LOCAL_DIR` | — | Local unpacked directory override (skips ZIP extraction). |
@@ -152,7 +177,12 @@ key; a distributor key fails the build.
 
 | Task | Where | Output |
 | ----- | ----- | ----- |
-| `vendorConfig` | distributor and consumer, root project | prints each `vendor.*` key the plugin read, its value and its source, and the keys that keep their defaults; passwords, tokens and private keys are masked |
+| `vendorDoctor` | distributor or consumer | Distributor checks, HTML report, suggested settings and optional lock comparison. Consumer trust method and enabled main classpath checks. |
+| `vendorExplain --jar=<name>` | distributor | Selected JAR coordinates, classification, dependency evidence and callers |
+| `writeVendorLock` | distributor | Writes or replaces `vendor.lock.json` at the project root |
+| `checkVendorLock` | distributor | Requires the lock and fails on changed decisions |
+| `simulateVendorUpgrade --baseline=previous.zip` | distributor | `build/reports/vendor-upgrade/` with bundle impact in index.html and diff.json |
+| `vendorConfig` | distributor and consumer, root project | use [`--key=strict`](troubleshooting.md#change-one-setting) to explain one setting and its override options. Without a filter it prints each `vendor.*` key the plugin read, its value and its source, and the keys that keep their defaults; passwords, tokens and private keys are masked |
 | `initVendorDistributor` | distributor, root project; runs even while `vendor.properties` is the generated sample | `build/vendor/vendor.properties.suggested` |
 | `identifyVendorJars` | distributor, root project; writes `build/vendor/logs/identify.log`; run by `resolveVendorModules` unless `vendor.identify=off` (`--refresh` asks again for every jar); jars a `vendor.rule.<n>` matches are not looked up | `build/vendor/jar-identities.properties`, and the machine cache `~/.gradle/caches/vendor-identify/` |
 | `resolveVendorModules` | distributor, root project | `build/vendor/module-dependencies.json`, and the detail logs `build/vendor/logs/jars.log`, `identity.log`, `dependencies.log`, `dependency-map.log`, `checks.log` |
@@ -161,9 +191,10 @@ key; a distributor key fails the build.
 | `packageVendorSlimDistribution` | distributor, root project, with `vendor.zip=slim` or `both`; run by `packageVendorDistribution` | `build/distributions/vendor-sdk-<vendor.version>-slim.zip` |
 | `generateVendorSbom` | distributor, root project | `build/vendor/vendor-sbom.cdx.json` (also in the ZIP) |
 | `vendorReport` | distributor, root project | `build/reports/vendor/index.html` |
-| `verifyVendorAgainstMaven` | distributor, root project; released `.pom` and `.jar.sha1` files are cached in `~/.gradle/caches/vendor-maven/` | `build/reports/vendor-maven-check/report.txt`, `report.json` |
+| `verifyVendorAgainstMaven` | distributor, root project; packaging and vendorReport run this automatically. Release verdicts, POMs and checksums are cached in `~/.gradle/caches/vendor-maven/` | `build/reports/vendor-maven-check/report.txt`, `report.json` |
 | `generateVendorSigningKey` | distributor, root project | `build/vendor-signing/vendor-signing.key` and `.pub` |
-| `diffVendorDistribution` | distributor, root project | `build/reports/vendor-diff/diff.txt`, `diff.json` |
+| `diffVendorDistribution` | distributor, root project | `build/reports/vendor-diff/` with index.html, diff.txt and diff.json |
+| `checkVendorCompatibility` | distributor, root project | Same files under `build/reports/vendor-compatibility/`. Supply `--baseline=previous.zip` and `-Pvendor.extensions=extensions`. |
 | `exportVendorMavenRepository` | distributor, root project | `build/vendor-maven-repo/` |
 | `publishVendorMavenRepository` | distributor, root project | uploads to `vendor.publish.url` |
 | `applyVendorPatches` | patcher (distributor root project with `vendor.patcher=true`) | `build/vendor-patched/<vendor folder name>/` |
@@ -174,6 +205,8 @@ key; a distributor key fails the build.
 | `refreshVendorPatches` | patcher | rewrites `.patch` steps that apply only at moved lines |
 | `verify<SourceSet>VendorClasspath` (`verifyVendorClasspath`, `verifyTestVendorClasspath`, ...) | consumer, every project with a Java plugin, unless the clash check and the duplicate classes check are both off | `build/vendor/<task name>.ok` |
 | `analyze<SourceSet>VendorDependencies` (`analyzeVendorDependencies`, `analyzeTestVendorDependencies`, ...; `--visibility=public\|protected\|package\|private`) | consumer, every project with a Java plugin | `build/reports/vendor-dependencies/<source set>.txt` and `.json` |
+
+All three comparison tasks accept Gradle project properties `-Pvendor.extensions` (one JAR or a directory of JARs), `-Pvendor.patchReport` (path to a text report) and `-Pvendor.failOnImpact=true` (default false). These three options belong on the command line or in gradle.properties. [Upgrade checks](delivery-checks.md#review-an-sdk-upgrade).
 
 ## `module-dependencies.json`
 
@@ -196,6 +229,7 @@ On Gradle 8.13 or newer, the findings of the checks (missing classes, module pat
 | `Vendor module '...' has the group/name/version '...', which cannot be used` | The coordinates contain `/`, `\`, `..` or `:`. Give the jar another identity with a `vendor.rule.<n>`. |
 | `vendor.dependencies.add / vendor.dependencies.remove name unknown module(s)` | Use the `moduleId`s of `build/vendor/module-dependencies.json`; the message lists them. |
 | `These dependencies are both added and removed` | Keep each `from->to` in one of the two lists only. |
+| `No unique version matched` | Several jars match a POM dependency. Remove extra copies or set `vendor.dependencies.add=from->to` with the [intended module IDs](troubleshooting.md#a-dependency-appears-directly-under-the-bundle). |
 | `Invalid vendor.dependencies.add entry` | Write each entry as `from->to`. |
 | `Vendor: <n> class(es) in <m> package(s) are used by vendor jars but are in no vendor jar` | A jar is missing from the vendor folder, or the classes are optional. See [Delivering installations](delivery-checks.md#delivering-installations). |
 | `The vendor distribution ... has the SHA-256 ..., but vendor.sha256 expects ...` | The ZIP is damaged or another release; check `vendor.version` and `vendor.url`, or update `vendor.sha256`. |
@@ -209,7 +243,7 @@ On Gradle 8.13 or newer, the findings of the checks (missing classes, module pat
 | `diffVendorDistribution needs the earlier distribution` | Pass `--baseline=<zip>` or set `vendor.diff.baseline`. |
 | `Uploading ... failed with HTTP ...` | Check `vendor.publish.url` and the credentials; a release repository refuses a version that is already there. |
 | `Vendor: the group of <n> jar(s) could not be recovered` | A warning: turn on `vendor.identify`, or add a `vendor.rule.<n>` with `open-source`, `vendor-public` or `vendor-private` for those jars. See [How a jar's `group:artifact:version` is chosen](distributor.md#how-a-jars-groupartifactversion-is-chosen). |
-| `Vendor Maven check: ... is not the published jar` | The vendor ships a changed copy of an open-source jar. See [Checking the vendor jars against Maven Central](delivery-checks.md#checking-the-vendor-jars-against-maven-central). |
+| `Vendor Maven check` with `differs` or `not verified` | [Investigate a possible rebuild or missing evidence](troubleshooting.md#maven-verification). |
 | `Vendor licence policy: <n> jar(s) have a licence that ... do not accept` | Remove the jars, accept the licence in `vendor.licenses.allow`, or mark the vendor's own code `vendor-private`. See [Licence policy](delivery-checks.md#licence-policy). |
 | `Vendor identify: <n> jar(s) were recognised by a search for their SHA-1` | A warning with `vendor.rule.<n>` lines; add them to `vendor.properties` so these jars are named by their file name, without a search. |
 | `Vendor licence policy: <n> jar(s) declare no licence` | A warning; run `verifyVendorAgainstMaven` to read their published licences, or add `licenses` to `vendor.checks.off`. |
@@ -230,3 +264,67 @@ On Gradle 8.13 or newer, the findings of the checks (missing classes, module pat
 | `Vendor jars named only by their file may be the same library as ...` | A warning of the clash check: see "Vendor jars that clash with your own dependencies". |
 | `Vendor patch step <n> of <m> failed` | A patch step does not apply; the message names the file, the hunk, the likely cause and the fix. See [Patching vendor files](patcher.md). |
 | `Invalid patch steps in ...` | Two steps share a number, or a numbered file is not a `.patch`/`.diff`. |
+
+## ZIP verification in 5.0.0
+
+**Unverified ZIP** means a download could inject code. Copy the distributor's
+`vendor.sha256=…` line through a trusted channel, or set
+`vendor.signing.publicKey` to the trusted Ed25519 public key. Publish the
+adjacent .sig when signing with `vendor.signing.key`. A configured pin or
+signature must pass before extraction, including with a local ZIP.
+
+**Unsafe ZIP transport** means switch to HTTPS. For an isolated test server
+only, `vendor.allowHttp=true` permits HTTP and warns about exposed traffic.
+It still requires a checksum or key. Separately, `vendor.verify=false`
+permits a missing pin and warns, but still requires HTTPS.
+If migrating from the preview, replace the combined opt-out with only the
+exception you need. Unpinned HTTP requires both exceptions.
+Remove `vendor.allowInsecureProtocol=false` for that HTTP test. Setting
+allowInsecureProtocol alone no longer suffices. Never send credentials over HTTP.
+Verification defaults to true. Use `vendor.<name>.verify` and `vendor.<name>.allowHttp` for named deliveries.
+Unpinned `vendor.localZip` warns and prints the digest. Local directories are trusted.
+For **Illegal ZIP entry outside target directory**, reject the archive and
+request a clean delivery.
+
+Distributor policy for CI
+
+```properties
+vendor.licenses.deny=GPL-*, AGPL-*
+vendor.strict=true
+```
+
+Denied licences fail. Strict mode also fails unknown licences and missing classes.
+
+## Sample presets
+
+[Simple](../samples/01-simple/vendor.properties) bundles one folder.
+[Enterprise](../samples/02-enterprise/vendor.properties) adds two categories,
+strict checks, licence policy and API filtering. [Patched](../samples/03-patched/vendor.properties)
+applies numbered fixes. These are editable property sets. Copy the file,
+change paths and groups, and run `./gradlew sampleSimple` (or `sampleEnterprise`, `samplePatched`)
+from the root to print the sample settings and build. For an already applied
+patch, review build/reports/vendor-patches and retire the redundant step.
+
+## Integration test JDK
+
+In this repository only, `-PintegrationJava=21` selects JDK 21 for the TestKit
+matrix. The default is 17. For a missing toolchain, install the requested JDK
+and JDK 17, then check `./gradlew javaToolchains`.
+
+## Standalone recognizer settings
+
+Use [recognizer.properties](recognizer.md#optional-repository-searches)
+with the Java API or `java -jar artifact-recognizer.jar --settings recognizer.properties file.jar`.
+The standalone options below belong in that file, separate from the Gradle plugin's settings.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `vendor.identify` | `off` | Select `central`, `artifactory` or the HTTPS URL of an Artifactory server |
+| `vendor.identify.url` | Central Search for `central` | Override the search API base or supply the required Artifactory URL |
+| `vendor.identify.repository` | All accessible repositories | Artifactory repository key for the search |
+| `vendor.identify.byName` | `true` | Allow lookup by name after the checksum search |
+| `vendor.identify.timeoutSeconds` | `20` | Connection and request timeout in seconds, 1–300 |
+| `vendor.identify.passwordEnv` | Unset | Environment variable holding a token or password |
+| `vendor.identify.username` | Unset | Send Basic authentication instead of Bearer with a secret |
+| `vendor.identify.password` | Unset | In-memory secret, takes precedence over the environment variable |
+| `vendor.jarGroup`, `vendor.version`, `vendor.rule.N` | Unset | Local defaults and ordered identification rules |

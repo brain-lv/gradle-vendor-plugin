@@ -1,0 +1,122 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
+name: Publish Beta
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open pull request number
+        type: number
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: beta-${{ inputs.pr || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  PR: ${{ inputs.pr || github.event.workflow_run.pull_requests[0].number }}
+  CI_RUN: ${{ github.event.workflow_run.id }}
+
+jobs:
+  authorize:
+    if: >-
+      github.repository == 'brain-lv/gradle-vendor-plugin' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '729174' && github.actor == 'edgars-grinvalds' && github.triggering_actor == 'edgars-grinvalds' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.actor.id == 729174 && github.event.workflow_run.triggering_actor.id == 729174 &&
+        github.event.workflow_run.pull_requests[0].number != null))
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALLOW_SKIP: 'yes'
+          EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash .github/scripts/beta-gate.sh
+
+  publish:
+    needs: authorize
+    if: github.triggering_actor == 'edgars-grinvalds' && needs.authorize.outputs.sha != ''
+    environment: plugin-portal
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - id: version
+        working-directory: candidate
+        run: |
+          file=gradle/version.properties
+          base=$(sed -n 's/^pluginVersion=//p' "$file")
+          [[ $base =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          version="$base-beta.$PR.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          sed -i "s/^pluginVersion=.*/pluginVersion=$version/" "$file"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Beta for PR #$PR, all four plugins" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n`id("lv.brain.vendor-distributor") version "%s"`\n' "$version" >> "$GITHUB_STEP_SUMMARY"
+      - name: Recheck head and owner after environment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: bash .github/scripts/beta-gate.sh
+      - name: Publish all four beta plugins
+        working-directory: candidate
+        env:
+          GRADLE_PUBLISH_KEY: ${{ secrets.GRADLE_PUBLISH_KEY }}
+          GRADLE_PUBLISH_SECRET: ${{ secrets.GRADLE_PUBLISH_SECRET }}
+          GRADLE_PUBLISH_SIGNING_KEY: ${{ secrets.GRADLE_PUBLISH_SIGNING_KEY }}
+          GRADLE_PUBLISH_SIGNING_KEY_ID: ${{ secrets.GRADLE_PUBLISH_SIGNING_KEY_ID }}
+          GRADLE_PUBLISH_SIGNING_SECRET: ${{ secrets.GRADLE_PUBLISH_SIGNING_SECRET }}
+        run: ./gradlew --no-daemon publishPlugins
+
+  verify:
+    needs: publish
+    if: github.triggering_actor == 'edgars-grinvalds'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Resolve all four markers and implementation
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          for attempt in {1..10}; do
+            ./gradlew -p samples/plugin-access-check checkPluginAccess --refresh-dependencies "-PpluginVersion=$VERSION" && exit 0
+            sleep 60
+          done
+          exit 1

@@ -1,0 +1,4 @@
+Kotlin standard library (org.jetbrains.kotlin:kotlin-stdlib)
+Copyright JetBrains s.r.o. and Kotlin Programming Language contributors
+https://github.com/JetBrains/kotlin
+Distributed under Apache License 2.0. See Apache-2.0.txt.

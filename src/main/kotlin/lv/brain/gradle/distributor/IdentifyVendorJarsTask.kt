@@ -8,7 +8,6 @@
 package lv.brain.gradle.distributor
 
 import lv.brain.gradle.core.CategoryRule
-import groovy.json.JsonSlurper
 import lv.brain.gradle.core.GroupRule
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -37,31 +36,21 @@ import org.gradle.api.tasks.options.Option
 import org.gradle.work.DisableCachingByDefault
 import java.io.File
 import java.net.URI
-import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.time.Duration
 import java.util.Base64
 import java.util.TreeMap
-
-/**
- * Coordinates a repository gave a jar.
- *
- * @property source [JarIdentities.SHA1] when the repository holds exactly this file, [JarIdentities.NAME] when it holds
- *   a file of the same name (the vendor's copy differs, or the repository cannot search by checksum).
- */
-internal data class FoundIdentity(val coordinates: JarCoordinates, val source: String, val repositoryPath: String? = null)
 
 /**
  * The file `build/vendor/jar-identities.properties` that `identifyVendorJars` writes and `resolveVendorModules` reads:
  * `<sha1>=<group>:<name>:<version> <source>` for a jar the repository knows, `<sha1>=-` for one it does not.
  */
 internal object JarIdentities {
-    const val SHA1 = "sha1"
-    const val NAME = "name"
+    const val SHA1 = FoundIdentity.SHA1
+    const val NAME = FoundIdentity.NAME
     private const val UNKNOWN = "-"
 
     fun read(file: File): Map<String, FoundIdentity> {
@@ -107,32 +96,8 @@ internal object JarIdentities {
         })
     }
 
-    fun sha1(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-1")
-        file.inputStream().buffered(64 * 1024).use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    /**
-     * `group:name:version` from a Maven repository path such as `org/acme/lib/9.1/lib-9.1.jar`, or `null` when the
-     * path does not have the Maven layout.
-     */
-    fun fromMavenPath(path: String): JarCoordinates? {
-        val segments = path.trim('/').split('/').filter { it.isNotEmpty() }
-        if (segments.size < 4) return null
-        val fileName = segments[segments.size - 1]
-        val version = segments[segments.size - 2]
-        val artifact = segments[segments.size - 3]
-        if (!fileName.startsWith("$artifact-$version") || !fileName.endsWith(".jar")) return null
-        return JarCoordinates(segments.dropLast(3).joinToString("."), artifact, version)
-    }
+    fun sha1(file: File) = RepositoryLookup.sha1(file)
+    fun fromMavenPath(path: String) = RepositoryLookup.fromMavenPath(path)
 }
 
 /**
@@ -140,7 +105,7 @@ internal object JarIdentities {
  */
 internal data class IdentifyRepository(val url: String, val username: String?, val password: String?) {
     companion object {
-        const val MAVEN_CENTRAL_SEARCH = "https://search.maven.org"
+        const val MAVEN_CENTRAL_SEARCH = RepositoryLookup.CENTRAL
         const val FROM_SETTINGS = "settings"
 
         /**
@@ -165,72 +130,8 @@ internal data class IdentifyRepository(val url: String, val username: String?, v
         }
 
         /** The Artifactory base URL (up to and including `/artifactory`) of a repository URL. */
-        fun artifactoryBase(url: String): String {
-            val trimmed = url.trimEnd('/')
-            val index = trimmed.indexOf("/artifactory")
-            return if (index >= 0) trimmed.substring(0, index + "/artifactory".length) else "$trimmed/artifactory"
-        }
+        fun artifactoryBase(url: String) = RepositoryLookup.artifactoryBase(url)
 
-    }
-}
-
-/** Searches one repository for a jar, by SHA-1 and by file name. */
-internal interface JarSearch {
-    val description: String
-    fun bySha1(sha1: String): List<JarCoordinates>
-    fun byFileName(fileName: String): List<JarCoordinates>
-}
-
-/** The Artifactory REST API: `api/search/checksum` and `api/search/artifact`. */
-internal class ArtifactorySearch(url: String, private val http: SearchHttp) : JarSearch {
-    private val base = IdentifyRepository.artifactoryBase(url)
-    override val description: String = "Artifactory $base"
-
-    override fun bySha1(sha1: String): List<JarCoordinates> = results("$base/api/search/checksum?sha1=$sha1")
-
-    override fun byFileName(fileName: String): List<JarCoordinates> = results("$base/api/search/artifact?name=${encode(fileName)}")
-
-    @Suppress("UNCHECKED_CAST")
-    private fun results(uri: String): List<JarCoordinates> {
-        val body = http.get(uri, ARTIFACTORY_JSON) ?: return emptyList()
-        val parsed = JsonSlurper().parseText(body) as? Map<String, Any?> ?: return emptyList()
-        val results = parsed["results"] as? List<Map<String, Any?>> ?: return emptyList()
-        return results.mapNotNull { result ->
-            val storage = (result["uri"] as? String)?.substringAfter("/api/storage/", "") ?: return@mapNotNull null
-            JarIdentities.fromMavenPath(storage.substringAfter('/', ""))
-        }.distinct()
-    }
-
-    private companion object {
-        const val ARTIFACTORY_JSON = "application/json"
-    }
-}
-
-/** The Maven Central search API (`search.maven.org/solrsearch`). */
-internal class MavenCentralSearch(private val http: SearchHttp, url: String = IdentifyRepository.MAVEN_CENTRAL_SEARCH) : JarSearch {
-    private val base = url.trimEnd('/')
-    override val description: String = "Maven Central search ($base)"
-
-    override fun bySha1(sha1: String): List<JarCoordinates> = docs("1:\"$sha1\"")
-
-    override fun byFileName(fileName: String): List<JarCoordinates> {
-        val (artifact, version) = VendorJarScanner.parseFileName(File(fileName))
-        if (version == null) return emptyList()
-        return docs("a:\"$artifact\" AND v:\"$version\"").filter { it.name == artifact && it.version == version }
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun docs(query: String): List<JarCoordinates> {
-        val body = http.get("$base/solrsearch/select?q=${encode(query)}&rows=20&wt=json", "application/json")
-            ?: return emptyList()
-        val parsed = JsonSlurper().parseText(body) as? Map<String, Any?> ?: return emptyList()
-        val docs = (parsed["response"] as? Map<String, Any?>)?.get("docs") as? List<Map<String, Any?>> ?: return emptyList()
-        return docs.mapNotNull { doc ->
-            val group = doc["g"] as? String ?: return@mapNotNull null
-            val artifact = doc["a"] as? String ?: return@mapNotNull null
-            val version = (doc["v"] as? String) ?: (doc["latestVersion"] as? String) ?: return@mapNotNull null
-            JarCoordinates(group, artifact, version)
-        }.distinct()
     }
 }
 
@@ -241,10 +142,10 @@ internal class SearchHttp(
     private val clientFactory: () -> HttpClient = {
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL).build()
     }
-) {
+) : SearchTransport {
     private val client: HttpClient by lazy { clientFactory() }
 
-    fun get(uri: String, accept: String): String? {
+    override fun get(uri: String, accept: String): String? {
         val target = URI(uri)
         if (target.scheme.equals("file", ignoreCase = true)) {
             val file = File(URI(uri.substringBefore('?')))
@@ -274,8 +175,6 @@ internal class SearchHttp(
         return "Basic " + Base64.getEncoder().encodeToString("$user:$secret".toByteArray(StandardCharsets.UTF_8))
     }
 }
-
-private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
 
 /**
  * The `identifyVendorJars` task (with `vendor.identify=true`): gives the vendor jars that carry no Maven metadata their
@@ -322,6 +221,12 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
     @get:Input
     abstract val groupRules: ListProperty<GroupRule>
 
+    @get:Input
+    abstract val mavenExclude: Property<String>
+
+    @get:Input
+    abstract val mavenExcludeLicenses: Property<String>
+
     /** The Artifactory (base or repository URL) or Maven Central search that is asked. */
     @get:Input
     abstract val repositoryUrl: Property<String>
@@ -356,6 +261,8 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
     var refresh: Boolean = false
 
     init {
+        mavenExclude.convention("")
+        mavenExcludeLicenses.convention("")
         scanExcludes.convention(emptyList())
         outputs.upToDateWhen { !(it as IdentifyVendorJarsTask).refresh }
     }
@@ -379,6 +286,7 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
         val url = repositoryUrl.get()
         val search: JarSearch = if (IdentifyRepository.isArtifactory(url)) ArtifactorySearch(url, http) else MavenCentralSearch(http, url)
         val rules = groupRules.get()
+        val exclusions = RecognitionEngine.MavenExclusions(mavenExclude.get(), mavenExcludeLicenses.get())
         val machineCache = IdentifyCache(cacheDir.orNull?.asFile, url)
 
         val entries = TreeMap<String, String>()
@@ -404,6 +312,11 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
                 log.info("Vendor identify: {} not looked up, vendor.rule {} -> {} names it", relative, rule.pattern, rule.group)
                 continue
             }
+            if (exclusions.blocksSearch(jar, facts)) {
+                skipped++
+                log.info("Vendor identify: {} kept local by Maven exclusions", relative)
+                continue
+            }
             val sha1 = JarIdentities.sha1(jar)
             names[sha1] = relative
             if (sha1 in entries) continue
@@ -415,7 +328,7 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
             }
             asked++
             val found = try {
-                lookup(search, sha1, jar.name)
+                RepositoryLookup.lookup(search, sha1, jar.name)
             } catch (e: GradleException) {
                 throw e
             } catch (e: Exception) {
@@ -465,12 +378,6 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
         )
     }
 
-    private fun lookup(search: JarSearch, sha1: String, fileName: String): FoundIdentity? {
-        choose(search.bySha1(sha1), fileName)?.let { return FoundIdentity(it, JarIdentities.SHA1) }
-        val byName = search.byFileName(fileName)
-        return choose(byName, fileName)?.let { FoundIdentity(it, JarIdentities.NAME) }
-    }
-
     internal companion object {
         /**
          * `vendor.rule.<n>` lines, numbered from [firstNumber], one per group, for jars whose file name is
@@ -494,13 +401,6 @@ abstract class IdentifyVendorJarsTask : DefaultTask() {
          * coordinates (relocations, mirrors), the one whose `<name>-<version>` the file name starts with. `null` when the
          * hits still disagree.
          */
-        fun choose(hits: List<JarCoordinates>, fileName: String): JarCoordinates? {
-            val distinct = hits.distinct()
-            if (distinct.size <= 1) return distinct.firstOrNull()
-            val named = distinct.filter { fileName.startsWith("${it.name}-${it.version}") }
-            if (named.size == 1) return named.single()
-            val groups = (named.ifEmpty { distinct }).map { it.group }.distinct()
-            return if (groups.size == 1) (named.ifEmpty { distinct }).minByOrNull { it.toString() } else null
-        }
+        fun choose(hits: List<JarCoordinates>, fileName: String) = RepositoryLookup.choose(hits, fileName)
     }
 }

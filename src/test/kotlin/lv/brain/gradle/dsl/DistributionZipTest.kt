@@ -94,7 +94,8 @@ class DistributionZipTest {
 
     @Test
     fun `a consumer unpacks the full and the slim zip of one version into separate folders`() {
-        createSdk("vendor.zip=both")
+        createSdk("vendor.zip=both", "vendor.category.server=server", "vendor.rule.1=^(api)-(.*)[.]jar$ -> org.example")
+        SyntheticJars.write(File(sdk, "vendor/server/api-3.4.jar"), mapOf("server/Api.class" to SyntheticJars.clazz("server/Api")))
         GradleEnv.build(sdk, "packageVendorDistribution")
 
         val app = File(tmp, "app").apply { mkdirs() }
@@ -102,7 +103,14 @@ class DistributionZipTest {
         File(app, "build.gradle.kts").writeText(
             """
             plugins { java }
-            dependencies { implementation(vendor.bundle("client")) }
+            dependencies {
+                implementation(vendor.bundle("client"))
+                implementation(vendorLibs.client.api)
+            }
+            check(vendorLibs.versions.client.api.get() == "1.0")
+            check(vendorLibs.versions.server.api.get() == "3.4")
+            check(vendorLibs.server.api.get().versionConstraint.strictVersion == "3.4")
+            check(vendorLibs.client.api.get().module == vendorLibs.server.api.get().module)
             tasks.register("printClasspaths") {
                 val runtimeFiles = configurations.runtimeClasspath.get().incoming.files
                 doLast { println("RUNTIME=" + runtimeFiles.files.map { it.name }.sorted()) }
@@ -111,14 +119,86 @@ class DistributionZipTest {
         )
         for (name in listOf("vendor-sdk-2026.1.0-slim.zip", "vendor-sdk-2026.1.0.zip")) {
             File(app, "vendor.properties").writeText(
-                "vendor.version=2026.1.0\nvendor.cacheMode=project\nvendor.localZip=../sdk/build/distributions/$name\n"
+                "vendor.version=2026.1.0\nvendor.catalog=vendorLibs\nvendor.cacheMode=project\nvendor.localZip=../sdk/build/distributions/$name\n"
             )
-            val output = GradleEnv.build(app, "printClasspaths").output
+            val output = GradleEnv.build(app, "printClasspaths", "--configuration-cache").output
             assertEquals(listOf("api-1.0.jar"), classpath(output, "RUNTIME"), output)
         }
 
         assertTrue(File(app, ".vendor/2026.1.0-slim/client/lib/api-1.0.jar").isFile)
         assertTrue(!File(app, ".vendor/2026.1.0-slim/docs/readme.txt").exists())
         assertTrue(File(app, ".vendor/2026.1.0/docs/readme.txt").isFile)
+    }
+
+    @Test
+    fun `ordinary TOML requests follow only the bundles on each classpath and fall back when absent`() {
+        createSdk("vendor.category.server=server", "vendor.category.tools=tools", "vendor.rule.1=^(api)-(.*)[.]jar$ -> org.example")
+        SyntheticJars.write(File(sdk, "vendor/server/api-3.4.jar"), mapOf("server/Api.class" to SyntheticJars.clazz("server/Api")))
+        GradleEnv.build(sdk, "generateVendorIvyRepo", "--offline")
+        val app = File(tmp, "app").apply { mkdirs() }
+        File(app, "settings.gradle").writeText("plugins { id 'lv.brain.vendor-consumer' }\nrootProject.name='app'")
+        File(app, "vendor.properties").writeText("vendor.version=2026.1.0\nvendor.localDir=../sdk/vendor\n")
+        File(app, "gradle/libs.versions.toml").apply { parentFile.mkdirs() }.writeText(
+            """
+            [libraries]
+            api = { module = "org.example:api", version = "5.0" }
+            """.trimIndent()
+        )
+        val repo = File(app, "repo/org/example/api/5.0").apply { mkdirs() }
+        File(repo, "api-5.0.pom").writeText(
+            "<project><modelVersion>4.0.0</modelVersion><groupId>org.example</groupId><artifactId>api</artifactId><version>5.0</version></project>"
+        )
+        SyntheticJars.write(File(repo, "api-5.0.jar"), mapOf("custom/Api.class" to SyntheticJars.clazz("custom/Api")))
+        File(app, "build.gradle").writeText(
+            """
+            repositories { maven { url = uri('repo') } }
+            configurations { serverPath; fallbackPath; bothPath }
+            dependencies {
+                implementation libs.api
+                implementation vendor.bundle('client')
+                serverPath vendor.bundle('server')
+                serverPath libs.api
+                fallbackPath vendor.bundle('tools')
+                fallbackPath libs.api
+                bothPath vendor.bundle('server')
+                bothPath vendor.bundle('client')
+            }
+            tasks.register('paths') {
+                def client = configurations.runtimeClasspath.incoming.files
+                def server = configurations.serverPath.incoming.files
+                def fallback = configurations.fallbackPath.incoming.files
+                doLast {
+                    println 'CLIENT=' + client.files*.name
+                    println 'SERVER=' + server.files*.name
+                    println 'FALLBACK=' + fallback.files*.name
+                }
+            }
+            tasks.register('both') {
+                def both = configurations.bothPath.incoming.files
+                doLast { println both.files }
+            }
+            """.trimIndent()
+        )
+        repeat(2) {
+            val output = GradleEnv.build(app, "paths", "--offline", "--configuration-cache").output
+            assertTrue("CLIENT=[api-1.0.jar]" in output && "SERVER=[api-3.4.jar]" in output, output)
+            assertTrue("api-5.0.jar" in output.substringAfter("FALLBACK=").lineSequence().first(), output)
+        }
+        val conflict = GradleEnv.buildAndFail(app, "both", "--offline").output
+        assertTrue("Vendor version conflict for org.example:api" in conflict && "vendor.alignVersions=false" in conflict, conflict)
+        for (option in listOf("mode=report", "mode=prefer", "mode=off", "exclude=org.example:*")) {
+            val result = GradleEnv.build(app, "paths", "--offline", "-Pvendor.alignment.$option").output
+            assertTrue("CLIENT=[api-5.0.jar]" in result && "SERVER=[api-5.0.jar]" in result, result)
+        }
+        val downgrade = GradleEnv.buildAndFail(app, "paths", "--offline", "-Pvendor.alignment.downgrade=fail").output
+        assertTrue("vendor.alignment.exclude=org.example:api" in downgrade, downgrade)
+        val plain = GradleEnv.build(app, "paths", "--offline", "-Pvendor.alignVersions=false").output
+        assertTrue("CLIENT=[api-5.0.jar]" in plain && "SERVER=[api-5.0.jar]" in plain, plain)
+        File(app, "build.gradle").appendText("\nvendor { alignment { preventDowngrades() } }\n")
+        val blocked = GradleEnv.buildAndFail(app, "paths", "--offline").output
+        assertTrue("would downgrade" in blocked, blocked)
+        File(app, "build.gradle").appendText("\nvendor { alignment { exclude('org.example:api') } }\n")
+        val result = GradleEnv.build(app, "paths", "--offline", "--configuration-cache").output
+        assertTrue("CLIENT=[api-5.0.jar]" in result, result)
     }
 }

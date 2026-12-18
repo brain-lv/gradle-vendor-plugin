@@ -20,7 +20,8 @@ object ZipExtractor {
 
     fun isCurrent(zipFile: File, extractDir: File, expectedSha256: String? = null, publicKey: String? = null): Boolean {
         val marker = File(extractDir, READY_MARKER)
-        return marker.isFile && marker.readText() == fingerprint(zipFile, expectedSha256, publicKey)
+        return marker.isFile && (expectedSha256 == null || sha256(zipFile) == expectedSha256) &&
+            marker.readText() == fingerprint(zipFile, expectedSha256, publicKey)
     }
 
     fun unpackedFingerprint(extractDir: File): String =
@@ -46,16 +47,25 @@ object ZipExtractor {
         signatureFile: File? = null,
         publicKey: String? = null
     ) {
-        if (isCurrent(zipFile, extractDir, expectedSha256, publicKey)) return
+        val logger = org.gradle.api.logging.Logging.getLogger(ZipExtractor::class.java)
+        val start = System.nanoTime()
         if (publicKey != null) VendorSignature.requireValid(zipFile, signatureFile, publicKey)
         if (expectedSha256 != null) requireSha256(zipFile, expectedSha256)
 
+        val verified = System.nanoTime()
+        logger.info("Vendor verification ns={}", verified - start)
+        // The verified digest already identifies the complete file. Never trust a marker instead of checking the pin.
+        val expected = fingerprint(zipFile, expectedSha256, publicKey)
+        val marker = File(extractDir, READY_MARKER)
+        fun current() = marker.isFile && marker.readText() == expected
+        if (current()) return
         extractDir.parentFile.mkdirs()
         val lockFile = File(extractDir.parentFile, "${extractDir.name}.lock")
         RandomAccessFile(lockFile, "rw").channel.use { channel ->
             channel.lock().use {
-                if (!isCurrent(zipFile, extractDir, expectedSha256, publicKey)) {
-                    replaceWithStaging(zipFile, extractDir, fingerprint(zipFile, expectedSha256, publicKey))
+                if (!current()) {
+                    replaceWithStaging(zipFile, extractDir, expected)
+                    logger.info("Vendor unpack ns={}", System.nanoTime() - verified)
                 }
             }
         }
@@ -67,7 +77,8 @@ object ZipExtractor {
             throw org.gradle.api.GradleException(
                 "The vendor distribution ${zipFile.name} has the SHA-256 $actual, but vendor.sha256 expects $expected. " +
                     "The file is damaged or not the expected release; it was not unpacked. Check vendor.version and " +
-                    "vendor.url, or update vendor.sha256 from the .sha256 file published with the ZIP."
+                    "vendor.url. Run ./gradlew vendorConfig in the distributor and get the correct ZIP and pin through a trusted channel. " +
+                    "Set vendor.sha256=<trusted 64 hex digits> only after review. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#wrong-checksum"
             )
         }
     }
@@ -91,7 +102,10 @@ object ZipExtractor {
         ZipInputStream(zipFile.inputStream().buffered(128 * 1024)).use { zis ->
             generateSequence { zis.nextEntry }.forEach { entry ->
                 val outFile = File(targetDir, entry.name)
-                check(outFile.canonicalPath.startsWith(root)) { "Illegal ZIP entry outside target directory: ${entry.name}" }
+                check(outFile.canonicalPath.startsWith(root)) {
+                    "Illegal ZIP entry outside target directory: ${entry.name}. This could overwrite unrelated files. " +
+                        "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#unsafe-entry"
+                }
                 if (entry.isDirectory) {
                     outFile.mkdirs()
                 } else {
@@ -112,7 +126,7 @@ object ZipExtractor {
     }
 
     private fun fingerprint(zipFile: File, expectedSha256: String?, publicKey: String?): String =
-        "source=${zipFile.canonicalPath}\nsize=${zipFile.length()}\ncontent=${contentDigest(zipFile)}\n" +
+        "source=${zipFile.canonicalPath}\nsize=${zipFile.length()}\ncontent=${expectedSha256 ?: contentDigest(zipFile)}\n" +
             (expectedSha256?.let { "sha256=$it\n" } ?: "") +
             (publicKey?.let { "signedBy=${VendorSignature.keyId(it)}\n" } ?: "")
 }

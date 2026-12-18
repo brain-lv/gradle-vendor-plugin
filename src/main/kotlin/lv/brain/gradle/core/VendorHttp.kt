@@ -84,9 +84,9 @@ internal object VendorHttp {
      * password with `https.proxyUser` / `https.proxyPassword` (`http.` for `http://` URLs), and trusts
      * [trustCertificates] in addition to the JDK's roots.
      */
-    fun client(connectTimeout: Duration, trustCertificates: List<File>, trustStorePassword: String?): HttpClient {
-        val builder = HttpClient.newBuilder().connectTimeout(connectTimeout).followRedirects(HttpClient.Redirect.NORMAL)
-        builder.authenticator(ProxyCredentials)
+    fun client(connectTimeout: Duration, trustCertificates: List<File>, trustStorePassword: String?, repositoryAuth: Boolean = false): HttpClient {
+        val builder = HttpClient.newBuilder().connectTimeout(connectTimeout).followRedirects(if (repositoryAuth) HttpClient.Redirect.NEVER else HttpClient.Redirect.NORMAL)
+        if (!repositoryAuth || System.getProperty("https.proxyUser") != null) builder.authenticator(ProxyCredentials)
         if (trustCertificates.isNotEmpty()) builder.sslContext(sslContext(trustCertificates, trustStorePassword))
         return builder.build()
     }

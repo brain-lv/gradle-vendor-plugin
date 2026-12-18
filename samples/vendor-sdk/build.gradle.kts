@@ -6,7 +6,20 @@
  */
 
 repositories {
-    mavenCentral()
+    // The distributor also exposes the generated vendor folder as an Ivy repository.
+    // Never let Sync resolve its inputs from its own destination on subsequent builds.
+    exclusiveContent {
+        forRepository { mavenCentral() }
+        filter {
+            includeGroup("org.apache.commons")
+            includeGroup("commons-io")
+            includeGroup("com.google.guava")
+            includeGroup("com.fasterxml.jackson.core")
+            includeGroup("org.springframework")
+            includeGroup("org.springframework.boot")
+        }
+    }
+    mavenCentral() // Parent POMs from other groups.
 }
 
 // The open-source jars of the delivery. A real vendor ships them in its folder; the sample downloads them instead of

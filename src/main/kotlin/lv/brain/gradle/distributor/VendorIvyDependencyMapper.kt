@@ -37,7 +37,8 @@ object VendorIvyDependencyMapper {
         val javaVersion: Int? = null,
         val licenses: List<String> = emptyList(),
         val mavenCoord: String? = null,
-        val origin: String = "unknown"
+        val origin: String = "unknown",
+        val mavenExcluded: Boolean = false
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -46,7 +47,12 @@ object VendorIvyDependencyMapper {
         val parsed = JsonSlurper().parse(graphJsonFile) as? Map<String, Any?> ?: return emptyList()
         val rawModules = parsed["modules"] as? List<Map<String, Any?>> ?: return emptyList()
 
-        return rawModules.map { mod ->
+        return decode(rawModules)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    internal fun decode(rawModules: List<Map<String, Any?>>): List<ResolvedModule> =
+        rawModules.map { mod ->
             val rawDeps = mod["dependsOn"] as? List<Map<String, Any?>> ?: emptyList()
             val rawApiDeps = mod["apiDependsOn"] as? List<Map<String, Any?>>
             fun dep(d: Map<String, Any?>) = ResolvedDep(
@@ -74,10 +80,10 @@ object VendorIvyDependencyMapper {
                 javaVersion = (mod["javaVersion"] as? Number)?.toInt(),
                 licenses = (mod["licenses"] as? List<String>).orEmpty(),
                 mavenCoord = mod["mavenCoord"] as? String,
-                origin = (mod["origin"] as? String) ?: "unknown"
+                origin = (mod["origin"] as? String) ?: "unknown",
+                mavenExcluded = mod["mavenExcluded"] == true
             )
         }
-    }
 
     fun renderGmmDependenciesList(module: ResolvedModule): List<Map<String, Any>> {
         return module.dependsOn.map { dep ->

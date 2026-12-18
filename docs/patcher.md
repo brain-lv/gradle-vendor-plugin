@@ -1,4 +1,14 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Patcher plugin (`lv.brain.vendor-patcher`)
+
+These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](../README.md#the-first-run).
 
 [← Back to the README](../README.md)
 
@@ -89,7 +99,7 @@ On its own, in any project:
 
 ```kotlin
 plugins {
-    id("lv.brain.vendor-patcher") version "<plugin-version>"
+    id("lv.brain.vendor-patcher") version "5.0.0"
 }
 ```
 
@@ -107,5 +117,6 @@ You don't have to write diffs by hand:
 
 * `createVendorPatch` writes text changes as a `.patch` (inside JARs too), binary files and classes as a folder step and removed files as a `.delete` step, numbered after the last step. Before keeping them it applies all steps to a fresh copy and checks that the result is exactly the workspace.
 * The workspace keeps going: change more and run `createVendorPatch` again for the next steps. `prepareVendorPatchWorkspace` refuses to overwrite changes that are not saved yet; `--reset` discards them.
+* After running `./gradlew vendorPatchStatus`, attach its latest output to the [upgrade review](delivery-checks.md#review-an-sdk-upgrade) with `-Pvendor.patchReport=build/reports/vendor-patches/status.txt`.
 * `vendorPatchStatus` shows for every step whether it applies, applies at moved lines, is already in the vendor files (the vendor fixed it, delete the step) or fails, and goes on after a failure. It never fails the build, which makes it the first thing to run after a vendor upgrade.
 * `refreshVendorPatches` rewrites the `.patch` steps that still apply, but only at moved lines or with other whitespace, so they apply exactly again. Text above the first `---` line of a step, such as a description, is kept. It stops at the first step that fails, with the same explanation as `applyVendorPatches`.

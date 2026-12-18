@@ -62,7 +62,7 @@ internal class ModuleGraphBuilder(
     private val referencesOf: (JarMetadata) -> RawReferences,
     private val logger: Logger
 ) {
-    private val mavenCoordToModuleId = mutableMapOf<String, String>()
+    private val modulesByCoordinate = mutableMapOf<String, MutableList<JarMetadata>>()
     private val artifactIdToModuleIds = mutableMapOf<String, MutableList<String>>()
     private val byId = inventory.associateBy { it.moduleId }
 
@@ -80,7 +80,7 @@ internal class ModuleGraphBuilder(
                 meta.definedClasses.forEach { classExcludes.excludes(it) }
                 continue
             }
-            if (meta.mavenCoord != null) mavenCoordToModuleId.putIfAbsent(meta.mavenCoord, meta.moduleId)
+            modulesByCoordinate.getOrPut("${meta.groupId}:${meta.artifactId}") { mutableListOf() }.add(meta)
             artifactIdToModuleIds.getOrPut(meta.artifactId) { mutableListOf() }.add(meta.moduleId)
             for (internalClassName in meta.definedClasses) {
                 if (classExcludes.excludes(internalClassName)) continue
@@ -105,13 +105,28 @@ internal class ModuleGraphBuilder(
     }
 
     private fun addPomEdges(meta: JarMetadata, pom: org.w3c.dom.Element, deps: MutableSet<String>) {
-        for (coord in PomModel.dependencies(pom)) {
-            val exact = mavenCoordToModuleId[coord]
-            val target = exact ?: uniqueByArtifactId(coord)
+        for ((coord, version) in PomModel.dependencies(pom)) {
+            val candidates = modulesByCoordinate[coord].orEmpty()
+            val target = when (candidates.size) {
+                0 -> uniqueByArtifactId(coord)
+                1 -> candidates.single().moduleId
+                else -> candidates.singleOrNull { it.version == version }?.moduleId
+            }
+            if (target == null && candidates.size > 1) {
+                logger.warn(
+                    "Vendor: {} declares {} but several versions are present ({}). No unique version matched. " +
+                        "Remove the extra versions or use vendor.dependencies.add with the intended module ID.",
+                    meta.moduleId, coord, candidates.map { it.version }.sorted().joinToString()
+                )
+            }
             if (target == null || target == meta.moduleId) continue
             deps.add(target)
             strength.declare(meta.moduleId, target)
-            val note = if (exact == null) " (matched by artifactId only, the groupId differs)" else ""
+            val note = when {
+                candidates.isEmpty() -> " (matched by artifactId only, the groupId differs)"
+                candidates.size > 1 -> " (matched version $version)"
+                else -> ""
+            }
             evidence.add(meta.moduleId, target, "embedded pom.xml lists dependency $coord$note")
         }
     }
