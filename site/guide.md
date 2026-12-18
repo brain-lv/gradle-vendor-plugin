@@ -22,6 +22,12 @@ Choose the question you need to answer, then follow the guide for the project yo
 | How can we trust the ZIP? | [Verification settings](security.html) |
 | Why did the build fail? | [Common errors](errors.html) and [troubleshooting]($repo/blob/main/docs/troubleshooting.md) |
 
+## Find out what depends on a JAR
+
+Run `./gradlew vendorDoctor` in your distributor. Open the HTML report, expand a JAR and choose **What uses this JAR?** to see a path to each caller. Use `./gradlew vendorExplain --jar=spring-context` for a text explanation of a selected library.
+
+Before accepting the next SDK, run `./gradlew simulateVendorUpgrade --baseline=previous.zip`. Check the compile and runtime changes for each bundle. [Try the override and locking guide]($repo/blob/main/docs/everyday.md).
+
 ## For the platform team
 
 Start with the [distributor guide]($repo/blob/main/docs/distributor.md). Review the generated dependency graph and [delivery checks]($repo/blob/main/docs/delivery-checks.md). Use the [patcher]($repo/blob/main/docs/patcher.md) if you need to carry local fixes across upgrades.

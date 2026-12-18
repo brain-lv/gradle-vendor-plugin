@@ -12,6 +12,10 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 Every property, DSL option, task and error message of the plugins.
 
+## Shared defaults and overrides
+
+Both settings plugins accept `vendor.defaultsFile`, an optional trusted local file relative to the settings directory. Its values have the lowest priority. See [everyday commands and Kotlin/Groovy examples](everyday.md) for `version`, `bundle`, `libraries.match`, `checks.denyLicenses`, `dependencies.module` and project `vendor.alignment`.
+
 ## Distributor properties (`vendor.properties`)
 
 Most setups need only the six **basic** keys. The **advanced** ones are grouped by what they are for. Every key can
@@ -173,7 +177,12 @@ key; a distributor key fails the build.
 
 | Task | Where | Output |
 | ----- | ----- | ----- |
-| `vendorConfig` | distributor and consumer, root project | prints each `vendor.*` key the plugin read, its value and its source, and the keys that keep their defaults; passwords, tokens and private keys are masked |
+| `vendorDoctor` | distributor or consumer | Distributor checks, HTML report, suggested settings and optional lock comparison. Consumer trust method and enabled main classpath checks. |
+| `vendorExplain --jar=<name>` | distributor | Selected JAR coordinates, classification, dependency evidence and callers |
+| `writeVendorLock` | distributor | Writes or replaces `vendor.lock.json` at the project root |
+| `checkVendorLock` | distributor | Requires the lock and fails on changed decisions |
+| `simulateVendorUpgrade --baseline=previous.zip` | distributor | `build/reports/vendor-upgrade/` with bundle impact in index.html and diff.json |
+| `vendorConfig` | distributor and consumer, root project | use [`--key=strict`](troubleshooting.md#change-one-setting) to explain one setting and its override options. Without a filter it prints each `vendor.*` key the plugin read, its value and its source, and the keys that keep their defaults; passwords, tokens and private keys are masked |
 | `initVendorDistributor` | distributor, root project; runs even while `vendor.properties` is the generated sample | `build/vendor/vendor.properties.suggested` |
 | `identifyVendorJars` | distributor, root project; writes `build/vendor/logs/identify.log`; run by `resolveVendorModules` unless `vendor.identify=off` (`--refresh` asks again for every jar); jars a `vendor.rule.<n>` matches are not looked up | `build/vendor/jar-identities.properties`, and the machine cache `~/.gradle/caches/vendor-identify/` |
 | `resolveVendorModules` | distributor, root project | `build/vendor/module-dependencies.json`, and the detail logs `build/vendor/logs/jars.log`, `identity.log`, `dependencies.log`, `dependency-map.log`, `checks.log` |
@@ -197,7 +206,7 @@ key; a distributor key fails the build.
 | `verify<SourceSet>VendorClasspath` (`verifyVendorClasspath`, `verifyTestVendorClasspath`, ...) | consumer, every project with a Java plugin, unless the clash check and the duplicate classes check are both off | `build/vendor/<task name>.ok` |
 | `analyze<SourceSet>VendorDependencies` (`analyzeVendorDependencies`, `analyzeTestVendorDependencies`, ...; `--visibility=public\|protected\|package\|private`) | consumer, every project with a Java plugin | `build/reports/vendor-dependencies/<source set>.txt` and `.json` |
 
-Both comparison tasks accept Gradle project properties `-Pvendor.extensions` (one JAR or a directory of JARs), `-Pvendor.patchReport` (path to a text report) and `-Pvendor.failOnImpact=true` (default false). These three options belong on the command line or in gradle.properties. [Upgrade checks](delivery-checks.md#review-an-sdk-upgrade).
+All three comparison tasks accept Gradle project properties `-Pvendor.extensions` (one JAR or a directory of JARs), `-Pvendor.patchReport` (path to a text report) and `-Pvendor.failOnImpact=true` (default false). These three options belong on the command line or in gradle.properties. [Upgrade checks](delivery-checks.md#review-an-sdk-upgrade).
 
 ## `module-dependencies.json`
 

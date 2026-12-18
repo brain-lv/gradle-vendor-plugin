@@ -126,6 +126,17 @@ In 5.0.0, [bundle version alignment](docs/consumer.md#automatic-bundle-version-a
 
 [Use the same versions as the SDK](docs/consumer.md#use-the-sdk-version-catalog) with the consumer’s bundle-scoped version catalog. In 5.0.0, set `vendor.catalog=vendorLibs` in the consumer and use `implementation(vendorLibs.client.commonsLang3)`.
 
+## Inspect a delivery
+
+Run `./gradlew vendorDoctor` in a configured SDK build. Open the HTML report and choose **What uses this JAR?** or run `./gradlew vendorExplain --jar=spring-context` with your own artifact name. [See the Kotlin and Groovy guide](docs/everyday.md) for shared defaults, overrides, lock files and upgrade previews.
+
+## Change one setting
+
+Run `./gradlew vendorConfig --key=strict` to see which source wins and how to change it.
+Try `./gradlew vendorReport -Pvendor.strict=true` in the distributor for one build.
+For a personal default, put `vendor.strict=true` in `vendor.local.properties`.
+A typed distributor setting takes priority. [See override examples](docs/troubleshooting.md#change-one-setting).
+
 ## Plugins
 
 | Plugin | Apply in | Purpose |

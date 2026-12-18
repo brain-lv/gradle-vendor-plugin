@@ -247,13 +247,40 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             verificationFile.set(verification.flatMap { it.reportDir.file("report.json") })
         }
 
+        val verificationTask = verification
+        val lock = project.layout.projectDirectory.file("vendor.lock.json")
+        for (taskName in listOf("vendorDoctor", "vendorExplain", "writeVendorLock", "checkVendorLock")) {
+            project.tasks.register(taskName, VendorReviewTask::class.java) {
+                group = "vendor"
+                graph.set(resolve.flatMap { it.dependencyGraphFile })
+                lockFile.set(lock)
+                sdkVersion.set(project.provider { ext.vendorConfig.version })
+                bundleGroup.set(project.provider { ext.vendorConfig.group })
+                slim.set(project.provider { ext.vendorConfig.slimJars })
+                description = when (taskName) {
+                    "vendorExplain" -> "Show identity, classpath and dependency evidence for --jar=<name>."
+                    "writeVendorLock" -> "Write reviewed SDK decisions to vendor.lock.json."
+                    "checkVendorLock" -> "Compare SDK decisions with vendor.lock.json."
+                    else -> "Run delivery checks and suggest settings for the current SDK."
+                }
+                if (taskName == "vendorDoctor") {
+                    dependsOn("vendorReport", INIT_TASK)
+                    this.verification.set(verificationTask.flatMap { it.reportDir.file("report.json") })
+                }
+                if (taskName != "writeVendorLock") mustRunAfter("writeVendorLock")
+            }
+        }
+        if (lock.asFile.exists()) {
+            project.tasks.withType(PackageVendorZipTask::class.java).configureEach { dependsOn("checkVendorLock") }
+        }
+
         project.tasks.register("generateVendorSigningKey", GenerateVendorSigningKeyTask::class.java) {
             group = "vendor"
             description = "Creates an Ed25519 key pair for signing the distribution (build/vendor-signing)."
             outputDir.set(project.layout.buildDirectory.dir("vendor-signing"))
         }
 
-        for (taskName in listOf("diffVendorDistribution", "checkVendorCompatibility")) {
+        for (taskName in listOf("diffVendorDistribution", "checkVendorCompatibility", "simulateVendorUpgrade")) {
             project.tasks.register(taskName, DiffVendorDistributionTask::class.java) {
                 val directory = project.layout.projectDirectory
                 project.providers.gradleProperty("vendor.extensions").orNull?.let { path ->
@@ -270,7 +297,11 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
                 scannedCategories.set(project.provider { ext.scannedCategories() })
                 dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
                 baseline.convention(project.layout.file(project.provider { ext.vendorConfig.diffBaseline }))
-                val folder = if (taskName == "diffVendorDistribution") "vendor-diff" else "vendor-compatibility"
+                val folder = when (taskName) {
+                    "simulateVendorUpgrade" -> "vendor-upgrade"
+                    "checkVendorCompatibility" -> "vendor-compatibility"
+                    else -> "vendor-diff"
+                }
                 reportDir.set(project.layout.buildDirectory.dir("reports/$folder"))
             }
         }

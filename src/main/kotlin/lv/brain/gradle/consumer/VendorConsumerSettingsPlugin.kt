@@ -152,7 +152,7 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             "lv.brain.vendor-consumer", checkNotNull(source),
             contexts.map { "Distribution ${it.config.displayName}: ${it.vendorHomeDir}" }
         )
-        val prepare = PrepareConsumerProject(context, report)
+        val prepare = PrepareConsumerProject(context, report, VendorConfigReport.explanations(checkNotNull(source)))
         settings.gradle.lifecycle.beforeProject(prepare)
 
         if (!buildFeatures.isolatedProjects.active.get()) {
@@ -310,13 +310,17 @@ private fun resolveArchive(settings: Settings, config: ConsumerVendorConfig, kin
 
 internal class PrepareConsumerProject(
     private val context: ResolvedVendorContext,
-    private val configReport: List<String> = emptyList()
+    private val configReport: List<String> = emptyList(),
+    private val configHints: Map<String, String> = emptyMap()
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         if (project.plugins.hasPlugin(VendorConsumerProjectPlugin::class.java)) return
 
         if (project.path == ":") {
-            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) { report.set(configReport) }
+            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) {
+                report.set(configReport)
+                explanations.set(configHints)
+            }
         }
 
         context.distributions.forEach {
@@ -436,6 +440,11 @@ open class VendorDistribution internal constructor(
  * ```
  */
 open class VendorConsumerExtension @Inject constructor(private val objects: ObjectFactory) {
+    internal val alignmentPolicy = AlignmentOverrides()
+
+    fun alignment(configure: org.gradle.api.Action<in AlignmentOverrides>) {
+        configure.execute(alignmentPolicy)
+    }
     private var distributions: Map<String?, VendorDistribution> = emptyMap()
 
     internal fun use(context: ResolvedVendorContext) {
@@ -505,8 +514,27 @@ class VendorConsumerProjectPlugin : Plugin<Project> {
             ?.get(VENDOR_CONTEXT_KEY) as? ResolvedVendorContext
         if (ctx != null) {
             ext.use(ctx)
-            if (ctx.config.alignVersions) VendorAlignment.register(project, ctx)
+            if (ctx.config.alignVersions) VendorAlignment.register(project, ctx, ext.alignmentPolicy)
             VendorClasspathChecks.register(project, ctx)
+            val summary = ctx.distributions.map { distribution ->
+                val cfg = distribution.config
+                val trust = when {
+                    cfg.localVendorDirOverride != null -> "local directory"
+                    cfg.signingPublicKey != null -> "signature verified"
+                    cfg.sha256 != null -> "SHA-256 verified"
+                    else -> "unverified ZIP"
+                }
+                "${cfg.displayName} ${cfg.version}: $trust"
+            }
+            project.tasks.register("vendorDoctor") {
+                group = "vendor"
+                description = "Check SDK setup and the enabled main classpath checks in this project."
+                dependsOn(project.tasks.matching { it.name == "verifyVendorClasspath" })
+                doLast {
+                    summary.forEach { logger.lifecycle(it) }
+                    logger.lifecycle("Review version selection with dependencyInsight --configuration runtimeClasspath --dependency <artifact>")
+                }
+            }
             VendorDependencyAnalysisTasks.register(project, ctx)
             VendorIdeSync.register(project, ctx)
         }

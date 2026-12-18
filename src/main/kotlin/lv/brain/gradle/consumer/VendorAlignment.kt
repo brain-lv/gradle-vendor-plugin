@@ -12,6 +12,19 @@ import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.ExternalModuleDependency
 
+class AlignmentOverrides {
+    internal val exclusions = mutableListOf<String>()
+    internal var blockDowngrades = false
+
+    fun exclude(vararg modules: String) {
+        exclusions.addAll(modules)
+    }
+
+    fun preventDowngrades() {
+        blockDowngrades = true
+    }
+}
+
 internal object VendorAlignment {
     const val REASON = "Aligned with vendor bundle"
 
@@ -27,10 +40,9 @@ internal object VendorAlignment {
         return 0
     }
 
-    fun register(project: Project, context: ResolvedVendorContext) {
+    fun register(project: Project, context: ResolvedVendorContext, overrides: AlignmentOverrides) {
         val policy = context.config
         if (policy.alignmentMode == "off") return
-        val excluded = policy.alignmentExclude.map { pattern -> Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) }) }
         val bundles = context.distributions.flatMap { it.bundles.entries }.associate { it.key.notation to it.value }
         if (bundles.isEmpty()) return
         project.configurations.configureEach {
@@ -39,7 +51,11 @@ internal object VendorAlignment {
                 val selected = dependencies.filterIsInstance<ExternalModuleDependency>()
                     .map { "${it.group}:${it.name}:${it.version}" }.filter { it in bundles }.distinct().sorted()
                 if (selected.isEmpty()) return@beforeResolve
-                val versions = versions(selected, bundles.mapValues { (_, entries) ->
+                val excluded = (policy.alignmentExclude + overrides.exclusions).map { pattern ->
+                    Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) })
+                }
+                val fail = overrides.blockDowngrades || policy.downgrade == "fail"
+                val versions = versions(selected, bundles.filterKeys { it in selected }.mapValues { (_, entries) ->
                     entries.filterNot { module -> excluded.any { it.matches("${module.group}:${module.artifact}") } }
                 }, policy.alignmentMode == "report")
                 strategy.eachDependency {
@@ -55,7 +71,7 @@ internal object VendorAlignment {
                         if (comparison != null && comparison > 0) {
                             val warning = "$message would downgrade the requested library. Review security fixes or set " +
                                 "vendor.alignment.exclude=${requested.group}:${requested.name}"
-                            if (policy.downgrade == "fail") throw GradleException(warning)
+                            if (fail) throw GradleException(warning)
                             if (policy.downgrade == "warn") org.gradle.api.logging.Logging.getLogger(VendorAlignment::class.java).warn(warning)
                         }
                         useVersion(version)

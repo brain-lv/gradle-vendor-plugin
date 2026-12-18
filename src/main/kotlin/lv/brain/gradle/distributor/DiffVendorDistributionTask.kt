@@ -146,20 +146,46 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
             current.forEach { module -> File(root, module.jarRelativePath).inputStream().use { removedApi.removeAll(api(it)) } }
             extensions.flatMap { ExtensionUsage.scan(it, removedApi) }
         }
+        val plan = if (name == "simulateVendorUpgrade") {
+            val categories = (previous + current).flatMap { it.categories }.toSortedSet()
+            categories.flatMap { category ->
+                listOf("compile", "runtime").mapNotNull { scope ->
+                    val before = classpath(previous, category, scope)
+                    val after = classpath(current, category, scope)
+                    if (before == after) null else "$category / $scope: added ${after - before}, removed ${before - after}"
+                }
+            }
+        } else null
         val patches = patchReport.orNull?.asFile?.readText()
         val details = text(zip.name, added, removed, changed)
-        val full = report + mapOf("extensions" to extensions.map { it.name }, "affectedReferences" to impacts, "patches" to patches)
+        val full = report + mapOf("extensions" to extensions.map { it.name }, "affectedReferences" to impacts, "patches" to patches, "bundleImpact" to plan)
         File(out, "diff.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(full)) + "\n")
         File(out, "diff.txt").writeText(details + impacts.joinToString("\n") + "\n" + patches.orEmpty())
-        File(out, "index.html").writeText(ExtensionUsage.page(zip.name, removed, changed, added, extensions, impacts, patches))
+        File(out, "index.html").writeText(ExtensionUsage.page(zip.name, removed, changed, added, extensions, impacts, patches, plan))
         if (failOnImpact.getOrElse(false) && impacts.isNotEmpty()) {
             throw GradleException("Removed SDK references in extensions. Review $out/index.html and rebuild against the new SDK.")
         }
+        logger.lifecycle("Open upgrade review: ${File(out, "index.html").toURI()}")
         val breaking = changed.count { it.containsKey("apiRemoved") }
         logger.lifecycle(
             "Vendor diff against {}: {} jar(s) added, {} removed, {} changed ({} with removed public API). Report: {}",
             zip.name, added.size, removed.size, changed.size, breaking, File(out, "diff.txt")
         )
+    }
+
+    private fun classpath(modules: List<ResolvedModule>, category: String, scope: String): Set<String> {
+        val members = modules.filter { category in it.categories && it.pluginIds.isEmpty() }
+        val roots = BundleRoots(modules)
+        val byId = modules.associateBy { it.moduleId }
+        val pending = ArrayDeque(if (scope == "compile") roots.apiRoots(members) else roots.runtimeRoots(members))
+        val seen = sortedSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val m = pending.removeFirst()
+            if (!seen.add("${m.groupId}:${m.artifactId}:${m.version}")) continue
+            val dependencies = if (scope == "compile") roots.apiDependencies(m) else m.dependsOn
+            dependencies.mapNotNullTo(pending) { byId[it.moduleId] }
+        }
+        return seen
     }
 
     private fun baselineGraph(zip: File): List<ResolvedModule> {

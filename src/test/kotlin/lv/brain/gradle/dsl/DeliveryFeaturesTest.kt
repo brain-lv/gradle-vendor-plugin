@@ -215,6 +215,9 @@ class DeliveryFeaturesTest {
         val html = File(sdk, "build/reports/vendor-compatibility/index.html").readText()
         assertTrue(listOf("extra:1.0", "extra:3.0", "class removed.Api", "use.jar", "&lt;review&gt;").all { it in html }, html)
         assertTrue("extra:2.0" !in html && "<review>" !in html, html)
+        GradleEnv.build(sdk, "simulateVendorUpgrade", "--baseline=previous.zip", "--offline")
+        val plan = File(sdk, "build/reports/vendor-upgrade/index.html").readText()
+        assertTrue("Bundle impact" in plan && "extra:3.0" in plan, plan)
         val failure = GradleEnv.buildAndFail(sdk, *args, "-Pvendor.failOnImpact=true").output
         assertTrue("Removed SDK references" in failure, failure)
     }

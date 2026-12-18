@@ -43,6 +43,20 @@ internal class VendorPropertySource(
             fileProps[key.trim()] = value.trim()
             fileSources[key.trim()] = SOURCE_PROPERTY_CALL
         }
+        get("vendor.defaultsFile")?.let { path ->
+            val file = resolvePath(path)
+            require(file.isFile) { "Missing vendor.defaultsFile: $file. Supply a local file or remove the setting." }
+            val defaults = linkedMapOf<String, String>()
+            val sources = fileSources.toMap()
+            loadRawProperties(file, defaults, "shared defaults ($path)")
+            fileSources.putAll(sources)
+            defaults.forEach { (key, value) ->
+                require(key != "vendor.defaultsFile" && !VendorConfigReport.isSecret(key)) {
+                    "Remove $key from $file. Shared defaults cannot include secrets or another defaults file."
+                }
+                fileProps.putIfAbsent(key, value)
+            }
+        }
     }
 
     fun get(key: String, envKey: String? = null): String? = resolve(key, envKey).also { lookups[key] = it }.value
@@ -86,7 +100,7 @@ internal class VendorPropertySource(
     fun rawFileProperty(key: String): String? {
         val value = (overrides[key] ?: fileProps[key])?.trim()
         val source = if (key in overrides) SOURCE_SETTINGS_BLOCK else fileSources[key]
-        lookups[key] = VendorSetting(key, value?.takeIf { it.isNotEmpty() }, source)
+        lookups[key] = VendorSetting(key, value?.takeIf { it.isNotEmpty() }, source, fileOnly = true)
         return value
     }
 
@@ -121,10 +135,10 @@ internal class VendorPropertySource(
         /** The sources from the highest precedence to the lowest, as `vendorConfig` explains them. */
         val PRECEDENCE = listOf(
             SOURCE_SETTINGS_BLOCK, "-P or gradle.properties", "-D", "environment variable", "property()",
-            SOURCE_LOCAL_PROPERTIES, SOURCE_PROPERTIES
+            SOURCE_LOCAL_PROPERTIES, SOURCE_PROPERTIES, "shared defaults"
         )
     }
 }
 
 /** A key as the plugin read it: its [value] (`null` when not set) and the [source] the value came from. */
-internal data class VendorSetting(val key: String, val value: String?, val source: String?)
+internal data class VendorSetting(val key: String, val value: String?, val source: String?, val fileOnly: Boolean = false)

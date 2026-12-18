@@ -254,3 +254,26 @@ For an invalid or duplicate name, choose an unused name such as `vendor.catalog=
 - **Would downgrade** — inspect `./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3`. To preserve normal resolution for this module set `vendor.alignment.exclude=org.apache.commons:commons-lang3`.
 - **Supply extension JARs** — run `./gradlew checkVendorCompatibility --baseline=previous.zip -Pvendor.extensions=extensions` with compiled JARs in that directory.
 - **Removed SDK references** — open `build/reports/vendor-compatibility/index.html`, update the affected extension and rebuild it. If a baseline JAR is missing, provide the complete earlier ZIP.
+
+## Delivery diagnostics
+
+- **Missing vendor.defaultsFile** — check the path relative to the settings directory. Remove nested defaults and secret keys from shared files.
+- **No selected JAR matches** — run `./gradlew vendorReport`, check the category and exclusion patterns and retry `vendorExplain --jar=<moduleId>`.
+- **Missing vendor.lock.json** — restore the tracked file or review the initial delivery before running `./gradlew writeVendorLock`.
+- **Vendor lock differs** — run `./gradlew simulateVendorUpgrade --baseline=previous.zip` and review the delivery. Keep `checkVendorLock` in CI. Refresh the lock separately only after approval.
+- **Doctor stops before printing** — Gradle must first finish setup and required checks. Fix the reported configuration, verification or strict policy failure. [See the diagnostic guide](everyday.md).
+
+## Change one setting
+
+Run these commands in a configured SDK or application build.
+
+```sh
+./gradlew vendorConfig --key=strict
+./gradlew vendorConfig --key=vendor.strict -Pvendor.strict=true
+```
+
+The first command shows the selected input and its source. The second previews a one-build override. The plugin accepts either spelling of the key. An unset key uses the plugin's default or fallback. A key that was never read in this build produces a diagnostic. Run `./gradlew vendorConfig` to see the available settings.
+
+For a personal setting, copy the property into `vendor.local.properties`. For a team default use `vendor.properties`. For example, `vendor.category.client=client/**` can replace that file-based category locally. Categories and numbered rules are read from files and settings. A typed setting in the distributor block takes priority over command-line properties. To make a typed setting overridable, move its default into `vendor.properties` and remove the typed assignment.
+
+The command runs after Gradle settings evaluation. If SDK verification fails during setup, fix the verification error first. Never pass tokens or signing keys on the command line.

@@ -15,6 +15,12 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 - **Verify downloaded SDKs before extraction.** Use HTTPS and set `vendor.sha256` to the distributor's trusted checksum or configure `vendor.signing.publicKey` and supply the matching signature. For isolated tests, `vendor.allowHttp=true` permits HTTP and `vendor.verify=false` permits a missing pin. Neither setting bypasses a configured checksum or signature.
 - **Dependencies follow the bundle on each classpath.** A client and server can request the same library from `libs.versions.toml` and resolve different SDK versions. If the bundle drops the library, ordinary Gradle resolution applies. Check for downgrades, especially security fixes. Conflicting bundles on one classpath fail. Set `vendor.alignVersions=false` to restore previous resolution behaviour.
 
+### Diagnose and override
+
+- Run `vendorDoctor`, `vendorExplain --jar=<name>` or `vendorConfig --key=<setting>`. Explore dependency paths and callers in the offline HTML report.
+- Share local defaults through `vendor.defaultsFile`, override library and dependency rules in Kotlin or Groovy and protect application versions per project.
+- Opt in to delivery locking with `writeVendorLock`. Preview per-bundle classpath changes with `simulateVendorUpgrade`. [Examples and limitations](docs/everyday.md).
+
 ### Review SDK changes and protect extensions
 
 - Compare simultaneous versions, bundle membership, licences, compile visibility, class hierarchy, modifiers, signatures, constants and version-specific classes in the HTML upgrade report. Run `checkVendorCompatibility` to locate direct extension references to removed API symbols. Attach the patch status report for review.

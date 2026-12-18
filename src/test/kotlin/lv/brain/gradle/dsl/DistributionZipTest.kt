@@ -194,5 +194,11 @@ class DistributionZipTest {
         assertTrue("vendor.alignment.exclude=org.example:api" in downgrade, downgrade)
         val plain = GradleEnv.build(app, "paths", "--offline", "-Pvendor.alignVersions=false").output
         assertTrue("CLIENT=[api-5.0.jar]" in plain && "SERVER=[api-5.0.jar]" in plain, plain)
+        File(app, "build.gradle").appendText("\nvendor { alignment { preventDowngrades() } }\n")
+        val blocked = GradleEnv.buildAndFail(app, "paths", "--offline").output
+        assertTrue("would downgrade" in blocked, blocked)
+        File(app, "build.gradle").appendText("\nvendor { alignment { exclude('org.example:api') } }\n")
+        val result = GradleEnv.build(app, "paths", "--offline", "--configuration-cache").output
+        assertTrue("CLIENT=[api-5.0.jar]" in result, result)
     }
 }

@@ -65,7 +65,7 @@ internal object ExtensionUsage {
 
     fun page(
         baseline: String, removed: List<String>, changes: List<Map<String, Any?>>, added: List<String>,
-        extensions: List<File>, impacts: List<String>, patches: String?
+        extensions: List<File>, impacts: List<String>, patches: String?, plan: List<String>? = null
     ): String = buildString {
         fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         append("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -78,6 +78,7 @@ internal object ExtensionUsage {
             rows.forEach { append("<pre>${escape(it)}</pre>") }
             append("</section>")
         }
+        if (plan != null) section("Bundle impact", "Predicted from the SDK graphs before application overrides or conflict resolution.", plan)
         section("Affected references", "Recompile and test affected extensions. Direct bytecode references only. " +
             "JARs scanned: " + escape(extensions.joinToString { it.name }.ifEmpty { "none" }), impacts)
         section("Potential breaking changes", "Review removed libraries and previous API signatures.",

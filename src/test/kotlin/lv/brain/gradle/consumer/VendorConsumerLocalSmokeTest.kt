@@ -176,6 +176,15 @@ class VendorConsumerLocalSmokeTest {
 
         val output = gradle(appDir, "vendorConfig", "-Pvendor.authToken=hunter2")
 
+        repeat(2) {
+            val health = gradle(appDir, "vendorDoctor", "--configuration-cache", "--offline")
+            assertTrue("2026.1.0: local directory" in health, health)
+        }
+        val single = gradle(appDir, "vendorConfig", "--key=authToken", "-Pvendor.authToken=hunter2")
+        assertTrue("vendor.authToken = ****" in single && "hunter2" !in single && "-Pvendor.authToken=" !in single, single)
+        val local = gradle(appDir, "vendorConfig", "--key=vendor.cacheMode")
+        assertTrue("-Pvendor.cacheMode=project" in local && "vendor.local.properties" in local, local)
+
         fun line(key: String) = output.lines().firstOrNull { it.trim().startsWith("$key ") }.orEmpty()
         assertTrue("Vendor configuration of lv.brain.vendor-consumer" in output, output)
         assertTrue(line("vendor.version").endsWith("= 2026.1.0   [vendor.properties]"), output)

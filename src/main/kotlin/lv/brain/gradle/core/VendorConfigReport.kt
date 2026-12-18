@@ -9,6 +9,10 @@ package lv.brain.gradle.core
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.options.Option
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
@@ -55,10 +59,41 @@ internal object VendorConfigReport {
         }
     }
 
+    /** Only masked text crosses the settings/project boundary. */
+    fun explanations(src: VendorPropertySource): Map<String, String> = src.settingsRead.associate { setting ->
+        val key = setting.key
+        val current = if (setting.value == null) "$key is unset. The plugin applies its default or fallback."
+            else "$key = ${display(setting)}   [${setting.source}]"
+        val hint = when {
+            setting.source == VendorPropertySource.SOURCE_SETTINGS_BLOCK ->
+                "Change the typed setting in settings.gradle(.kts). It takes precedence over -P and local files."
+            isSecret(key) || display(setting) == MASK ->
+                "Keep credentials out of commands and committed files. Use a private configuration source."
+            setting.fileOnly && setting.source == VendorPropertySource.SOURCE_PROPERTY_CALL ->
+                "Edit property() in settings.gradle(.kts). This rule is read from settings and files only."
+            setting.fileOnly -> "Override this entry in vendor.local.properties with $key=<value>."
+            else -> {
+                val example = when (key) {
+                    "vendor.strict", "vendor.slimJars" -> "true"
+                    "vendor.alignment.mode" -> "report"
+                    "vendor.zip" -> "both"
+                    "vendor.cacheMode" -> "project"
+                    else -> "<value>"
+                }
+                val local = if (setting.source == null || setting.source == VendorPropertySource.SOURCE_PROPERTIES ||
+                    setting.source == VendorPropertySource.SOURCE_LOCAL_PROPERTIES || setting.source.startsWith("shared defaults (")
+                ) "\nFor this checkout, set $key=$example in vendor.local.properties." else ""
+                "For one build, pass -P$key=$example.$local"
+            }
+        }
+        key to "$current\n$hint"
+    }
+
     private fun display(setting: VendorSetting): String {
+
         if (isSecret(setting.key)) return MASK
         val value = setting.value.orEmpty()
-        if (setting.key in setOf("vendor.verify.repository", "vendor.mavenCheck.url") && value.any { it in "@?#" }) return MASK
+        if ((setting.key.endsWith(".url", ignoreCase = true) || setting.key == "vendor.verify.repository") && value.any { it in "@?#" }) return MASK
         return value
     }
 
@@ -81,7 +116,16 @@ abstract class VendorConfigTask : DefaultTask() {
     @get:Input
     abstract val report: ListProperty<String>
 
+    @get:Input
+    abstract val explanations: MapProperty<String, String>
+
+    @get:Input
+    @get:Optional
+    @get:Option(option = "key", description = "Explain one setting and how to override it, for example --key=strict.")
+    abstract val key: Property<String>
+
     init {
+
         group = "help"
         description = "Shows each vendor.* setting, its value and where it came from."
         doNotTrackState("Prints the configuration every time it runs")
@@ -89,6 +133,19 @@ abstract class VendorConfigTask : DefaultTask() {
 
     @TaskAction
     fun print() {
-        report.get().forEach { logger.quiet(it) }
+        val requested = key.orNull
+        if (requested == null) {
+            report.get().forEach { logger.quiet(it) }
+            return
+        }
+        val name = "vendor." + requested.trim().removePrefix("vendor.")
+        val values = explanations.get()
+        val result = values[name] ?: run {
+            val suggestion = VendorKeys.suggestion(name, KeySide.BOTH)?.takeIf { it in values && it != name }
+            val help = suggestion?.let { " Did you mean --key=$it?" }.orEmpty()
+            throw org.gradle.api.GradleException("$name was not read in this build.$help Run ./gradlew vendorConfig to list settings.")
+        }
+        logger.quiet(result)
+
     }
 }

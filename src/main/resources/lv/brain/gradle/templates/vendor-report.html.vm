@@ -117,11 +117,18 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 <label><input type="checkbox" id="flagged"> needs attention only</label>
 <button type="button" id="expand">Expand all</button><span id="shown" class="muted"></span>
 </div>
+<aside id="explorer" hidden>
+<h3 id="focusName"></h3>
+<button type="button" id="clearFocus">Show all JARs</button>
+<ol id="paths"></ol>
+</aside>
 <div id="mods">
 #foreach($jar in $jars)
 <details class="mod" id="$jar.anchor" data-search="$esc.html($jar.search)" data-compile="$jar.compile" data-flagged="$jar.flagged">
 <summary><span class="name">$esc.html($jar.id)</span> <span class="muted">$esc.html($jar.coordinates)</span>#foreach($c in $jar.categories) <span class="tag">$esc.html($c)</span>#end#if($jar.compileTag == "compile") <span class="tag ok">compile</span>#elseif($jar.compileTag) <span class="tag">$jar.compileTag</span>#end#foreach($f in $jar.flags) <span class="badge warn">$esc.html($f)</span>#end<span class="counts">$jar.dependencies.size() &darr; $jar.userCount &uarr;</span></summary>
 <div class="body">
+<button type="button" data-direction="forward">Explore dependencies</button>
+<button type="button" data-direction="reverse">What uses this JAR?</button>
 #table($jar.details)
 #foreach($note in $jar.explanations)
 <p>$esc.html($note)</p>
@@ -147,7 +154,7 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 #else
 <ul>
 #foreach($d in $jar.dependencies)
-<li>#part($d.link)
+<li data-edge>#part($d.link)
 #foreach($line in $d.evidence)
 <div class="ev">$esc.html($line)</div>
 #end
@@ -180,8 +187,45 @@ If this report saved you time, see “Support this project” in the plugin READ
 <script>
 #[[
 (function(){var q=document.getElementById('q'),c=document.getElementById('compile'),f=document.getElementById('flagged'),s=document.getElementById('shown'),
-mods=[].slice.call(document.querySelectorAll('.mod'));function apply(){var t=q.value.toLowerCase().trim(),n=0;mods.forEach(function(m){
-var ok=(!t||m.dataset.search.indexOf(t)>=0)&&(!c.checked||m.dataset.compile==='true')&&(!f.checked||m.dataset.flagged==='true');m.style.display=ok?'':'none';if(ok)n++});
+mods=[].slice.call(document.querySelectorAll('.mod'));var focus=null, panel=document.getElementById('explorer'), paths=document.getElementById('paths');
+var graph=new Map(), reverse=new Map();
+mods.forEach(function(m){graph.set(m,[]);reverse.set(m,[])});
+mods.forEach(function(m){
+  m.querySelectorAll('[data-edge] > a').forEach(function(link){
+    var target=document.getElementById(link.hash.slice(1));
+    if(graph.has(target)){graph.get(m).push(target);reverse.get(target).push(m)}
+  });
+});
+function label(m){return m.querySelector('.name').textContent}
+function reset(){focus=null;panel.hidden=true;paths.replaceChildren();q.value='';c.checked=f.checked=false;apply()}
+document.getElementById('clearFocus').addEventListener('click',reset);
+document.getElementById('mods').addEventListener('click',function(e){
+  var button=e.target.closest('button[data-direction]');
+  if(!button)return;
+  reset();
+  var start=button.closest('.mod'), forward=button.dataset.direction==='forward', edges=forward?graph:reverse;
+  var queue=[start], parent=new Map([[start,null]]);
+  focus=new Set([start]);
+  for(var i=0;i<queue.length;i++){
+    var current=queue[i];
+    edges.get(current).forEach(function(next){
+      if(focus.has(next))return;
+      focus.add(next);queue.push(next);parent.set(next,current);
+      var row=document.createElement('li'), route=[];
+      for(var node=next;node;node=parent.get(node))route.unshift(node);
+      route.forEach(function(item,index){
+        if(index)row.append(forward?' → ':' ← ');
+        var a=document.createElement('a');a.textContent=label(item);a.href='#'+item.id;
+        a.addEventListener('click',function(){item.open=true});row.append(a);
+      });
+      paths.append(row);
+    });
+  }
+  document.getElementById('focusName').textContent=(forward?'Dependencies of ':'Users of ')+label(start)+' ('+(focus.size-1)+')';
+  panel.hidden=false;apply();panel.scrollIntoView();
+});
+function apply(){var t=q.value.toLowerCase().trim(),n=0;mods.forEach(function(m){
+var ok=(!focus||focus.has(m))&&(!t||m.dataset.search.indexOf(t)>=0)&&(!c.checked||m.dataset.compile==='true')&&(!f.checked||m.dataset.flagged==='true');m.style.display=ok?'':'none';if(ok)n++});
 s.textContent=n+' of '+mods.length+' shown'}[q,c,f].forEach(function(e){e.addEventListener('input',apply)});
 var open=false;document.getElementById('expand').addEventListener('click',function(e){open=!open;mods.forEach(function(m){if(m.style.display!=='none')m.open=open});e.target.textContent=open?'Collapse all':'Expand all'});
 window.addEventListener('hashchange',function(){var m=document.getElementById(location.hash.slice(1));if(m&&m.tagName==='DETAILS')m.open=true});

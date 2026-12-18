@@ -59,6 +59,7 @@ internal object VendorKeys {
     val ALL: List<VendorKey> = listOf(
         // both plugins
         VendorKey("vendor.version", B),
+        VendorKey("vendor.defaultsFile", B),
         VendorKey("vendor.gitExclude", B),
         VendorKey(STRICT, B),
         VendorKey(CHECKS_OFF, B),

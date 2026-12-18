@@ -136,7 +136,7 @@ class VendorDistributorSettingsPlugin : Plugin<Settings> {
                 )
             )
             settings.gradle.lifecycle.beforeProject(
-                PrepareDistributorProject(effectiveConfig, dslExt.customClassifier, settingsRepository?.password, report)
+                PrepareDistributorProject(effectiveConfig, dslExt.customClassifier, settingsRepository?.password, report, VendorConfigReport.explanations(checkNotNull(source)))
             )
         }
     }
@@ -204,6 +204,8 @@ private class TypedProperties(private val ext: VendorDistributorSettingsExtensio
         if (jvmVersions != base.jvmVersions) {
             jvmVersions.forEach { (module, value) -> result["vendor.jvmVersion.$module"] = value }
         }
+        ext.version.orNull?.let { result["vendor.version"] = it }
+        if (ext.denied.isNotEmpty()) result["vendor.licenses.deny"] = (base.licensesDeny + ext.denied).distinct().joinToString(",")
         val fixes = ext.dependencyFixes
         if (fixes.ignores.isNotEmpty()) result["vendor.dependencies.ignore"] = fixes.ignores.joinToString(",")
         if (fixes.adds.isNotEmpty()) result["vendor.dependencies.add"] = fixes.adds.joinToString(",")
@@ -218,12 +220,16 @@ internal class PrepareDistributorProject(
     private val config: DistributorVendorConfig,
     private val classifier: CategoryClassifier?,
     private val settingsPassword: String? = null,
-    private val configReport: List<String> = emptyList()
+    private val configReport: List<String> = emptyList(),
+    private val configHints: Map<String, String> = emptyMap()
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         project.repositories.addVendorIvyRepository(DISTRIBUTOR_REPOSITORY_NAME, config.vendorDir)
         if (project.path == ":") {
-            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) { report.set(configReport) }
+            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) {
+                report.set(configReport)
+                explanations.set(configHints)
+            }
         }
 
         project.plugins.apply(VendorDistributorProjectPlugin::class.java)
