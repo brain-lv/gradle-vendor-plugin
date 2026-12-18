@@ -43,6 +43,10 @@ abstract class GenerateVendorReportTask : DefaultTask() {
     @get:Input
     abstract val defaultGroup: Property<String>
 
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val verificationFile: RegularFileProperty
+
     /** The report page. */
     @get:OutputFile
     abstract val reportFile: RegularFileProperty
@@ -54,7 +58,8 @@ abstract class GenerateVendorReportTask : DefaultTask() {
         val graph = JsonSlurper().parse(dependencyGraphFile.get().asFile) as Map<String, Any?>
         val out = reportFile.get().asFile
         out.parentFile.mkdirs()
-        out.writeText(VendorReport.render(graph, versionString.get(), defaultGroup.get()))
+        val verification = JsonSlurper().parse(verificationFile.get().asFile) as Map<*, *>
+        out.writeText(VendorReport.render(graph, versionString.get(), defaultGroup.get(), verification))
         logger.lifecycle("Vendor report: {}", out.toURI())
     }
 }
@@ -84,6 +89,8 @@ internal class ReportJar(
     val categories: List<String>,
     val compileTag: String?,
     val flags: List<String>,
+    val missingClasses: List<String>,
+    val explanations: List<String>,
     val search: String,
     val compile: Boolean,
     val details: ReportTable,
@@ -123,8 +130,34 @@ internal object VendorReport {
         val cycles = list(graph["brokenCycles"])
         val missing = list(graph["missingClasses"])
         val missingVendor = missing.filter { it["openSourceOnly"] != true }
+        val missingByModule = mutableMapOf<String, MutableList<String>>().apply {
+            for (pkg in missingVendor) {
+                map(pkg["classesByModule"]).forEach { (id, names) ->
+                    getOrPut(id) { mutableListOf() }.addAll(strings(names))
+                }
+            }
+        }
         val jpms = map(graph["jpms"])
         val categories = modules.flatMap { strings(it["categories"]) }.distinct().sorted()
+
+        val placements = mutableMapOf<String, MutableList<String>>().apply {
+            val resolved = VendorIvyDependencyMapper.decode(modules)
+            val roots = BundleRoots(resolved)
+            for (category in categories) {
+                val members = resolved.filter { category in it.categories && it.pluginIds.isEmpty() }
+                val runtime = roots.runtimeRoots(members).toSet()
+                val api = roots.apiRoots(members).toSet()
+                for (module in members) {
+                    val placement = if (module in runtime) "direct" else "transitive"
+                    val compile = when {
+                        !module.compile -> "runtime only"
+                        module in api -> "direct compile dependency"
+                        else -> "transitive compile dependency"
+                    }
+                    getOrPut(module.moduleId) { mutableListOf() }.add("$category — $placement runtime dependency, $compile")
+                }
+            }
+        }
 
         fun link(id: String) = ReportPart(id, if (id in byId) anchor(id) else null)
 
@@ -132,16 +165,29 @@ internal object VendorReport {
             if (ids.isEmpty() && empty != null) ReportCell(listOf(ReportPart(empty, muted = true))) else ReportCell(ids.map(::link))
     }
 
-    fun render(graph: Map<String, Any?>, version: String, defaultGroup: String): String {
+    fun render(graph: Map<String, Any?>, version: String, defaultGroup: String, verification: Map<*, *> = emptyMap<Any, Any>()): String {
         val view = GraphView(graph, defaultGroup)
         val attention = attention(view)
+        val checks = list(verification["jars"])
+        val comparison = ReportTable(
+            listOf("Coordinates", "Verdict", "Evidence and next action"),
+            checks.map { listOf(text(it["coordinates"]), text(it["status"]), text(it["detail"])) }
+        )
         return Templates.render(
             "vendor-report.html.vm",
-            mapOf("version" to version, "stats" to stats(view, attention.size), "attention" to attention, "information" to information(view), "jars" to jars(view))
+            mapOf("comparison" to comparison, "mode" to verification["mode"]?.toString().orEmpty(), "repository" to verification["repository"]?.toString().orEmpty(),
+                "version" to version, "stats" to stats(view, attention.size), "attention" to attention, "information" to information(view), "jars" to jars(view))
         )
     }
 
     private fun attention(view: GraphView): List<ReportTopic> = listOf(
+        view.modules.flatMap { m ->
+            strings(m["duplicateNotes"]).filter { it.startsWith("Vendor:") }.map { listOf(view.link(m["moduleId"].toString()), ReportPart(it)) }
+        }.let { conflicts ->
+            ReportTopic("different JARs with identical coordinates", conflicts.size, ReportTable(
+                listOf("Module", "Evidence and next action"), conflicts.map { row -> row.map { ReportCell(listOf(it)) } }
+            ))
+        },
         ReportTopic("circular dependencies broken", view.cycles.size, cycles = view.cycles.map { cycle(view, it) }),
         ReportTopic("packages of classes that vendor jars use but no jar has", view.missingVendor.size, ReportTable(
             listOf("Package", "Classes", "Used by"),
@@ -204,7 +250,7 @@ internal object VendorReport {
 
     private fun flags(view: GraphView, m: Map<String, Any?>, id: String): List<String> = listOfNotNull(
         "default group".takeIf { m in view.defaulted },
-        "missing classes".takeIf { view.missingVendor.any { id in strings(it["usedBy"]) } },
+        view.missingByModule[id]?.let { if (it.size == 1) "1 missing class" else "${it.size} missing classes" },
         "cycle".takeIf { view.cycles.any { id in strings(it["cycle"]) } }
     )
 
@@ -223,13 +269,15 @@ internal object VendorReport {
                 else -> "runtime only"
             },
             flags = flags(view, m, id),
-            search = listOf(id, m["groupId"], m["artifactId"], m["version"], m["jar"], m["origin"], licences.joinToString(" "), strings(m["categories"]).joinToString(" "))
+            explanations = strings(m["duplicateNotes"]) + view.placements[id].orEmpty(),
+            missingClasses = view.missingByModule[id].orEmpty(),
+            search = listOf(id, view.missingByModule[id].orEmpty().joinToString(" "), m["groupId"], m["artifactId"], m["version"], m["jar"], m["origin"], licences.joinToString(" "), strings(m["categories"]).joinToString(" "))
                 .joinToString(" ") { it.toString().lowercase() },
             compile = compile,
             details = ReportTable(
-                listOf("Jar", "Identity", "Origin", "Licence", "Java", "Module name", "Found by"),
+                listOf("Jar", "Identity", "Confidence", "Origin", "Licence", "Java", "Module name", "Found by"),
                 listOf(listOf(
-                    text(m["jar"]), text(m["identity"]), text(m["origin"]),
+                    text(m["jar"]), text(m["identity"]), text(m["confidence"] ?: RecognitionEngine.confidence(m["identity"].toString())), text(m["origin"]),
                     if (licences.isEmpty()) ReportCell(listOf(ReportPart("none declared", muted = true))) else ReportCell(licences.map { ReportPart(it) }),
                     text(m["javaVersion"] ?: "-"), text(m["moduleName"] ?: "-"), text(m["resolutionSource"])
                 ))

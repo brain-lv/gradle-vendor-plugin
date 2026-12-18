@@ -73,16 +73,31 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 .foot{margin-top:24px;font-size:12px}
 @media (max-width:600px){.counts{float:none;display:block}}
 ]]#
+@media print {
+  body, .mod, .stat { background: white !important; color: black !important; }
+  details { break-inside: avoid; }
+  button, input { display: none; }
+}
 </style>
 </head>
 <body>
 <main>
 <h1>Vendor modules <span class="muted">$esc.html($version)</span></h1>
+<p>Review warnings before accepting this SDK. Direct dependencies are bundle roots. Another JAR brings in each transitive dependency. Expand a JAR to see its callers and evidence. For an upgrade run <code>diffVendorDistribution --baseline=previous.zip</code> and open <code>build/reports/vendor-diff/index.html</code>.</p>
 <div class="stats">
 #foreach($s in $stats)
 <div class="stat"><div class="v">$esc.html($s.value)</div><div class="l">$esc.html($s.label)</div></div>
 #end
 </div>
+#if(!$mode.isEmpty())
+<h2 id="maven">Maven verification &middot; $esc.html($mode)</h2>
+<p>$esc.html($repository) &middot; Original jars only. A difference may be a legitimate backport or rebuild.</p>
+#if($mode == "off")
+<p>Verification disabled. Set vendor.verify.mode=warn to compare original JARs.</p>
+#else
+#table($comparison)
+#end
+#end
 #if(!$attention.isEmpty())
 <h2>Needs attention</h2>
 #foreach($t in $attention)
@@ -108,6 +123,18 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 <summary><span class="name">$esc.html($jar.id)</span> <span class="muted">$esc.html($jar.coordinates)</span>#foreach($c in $jar.categories) <span class="tag">$esc.html($c)</span>#end#if($jar.compileTag == "compile") <span class="tag ok">compile</span>#elseif($jar.compileTag) <span class="tag">$jar.compileTag</span>#end#foreach($f in $jar.flags) <span class="badge warn">$esc.html($f)</span>#end<span class="counts">$jar.dependencies.size() &darr; $jar.userCount &uarr;</span></summary>
 <div class="body">
 #table($jar.details)
+#foreach($note in $jar.explanations)
+<p>$esc.html($note)</p>
+#end
+#if(!$jar.missingClasses.isEmpty())
+<h4>Missing classes ($jar.missingClasses.size())</h4>
+<p>This JAR references classes absent from the delivery and the build JDK. Check whether the supplier requires another JAR or an optional feature uses these classes.</p>
+<ul>
+#foreach($missing in $jar.missingClasses)
+<li><code>$esc.html($missing)</code></li>
+#end
+</ul>
+#end
 #if($jar.compileReason)
 <p><b>On the compile classpath:</b> $esc.html($jar.compileReason)</p>
 #end
@@ -146,7 +173,9 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 </details>
 #end
 </div>
-<p class="muted foot">Written by vendorReport from module-dependencies.json. &darr; dependencies, &uarr; jars that use it.</p>
+<p class="muted foot">Written by vendorReport from module-dependencies.json. &darr; dependencies, &uarr; jars that use it.
+<a href="https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/dependabot.md#respond-to-an-alert">Respond to a Dependabot alert</a>.
+If this report saved you time, see “Support this project” in the plugin README.</p>
 </main>
 <script>
 #[[

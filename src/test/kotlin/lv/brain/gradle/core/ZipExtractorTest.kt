@@ -73,10 +73,28 @@ class ZipExtractorTest {
 
         val failure = assertThrows<GradleException> { ZipExtractor.extractIfChanged(zip, target, expectedSha256 = "0".repeat(64)) }
         assertTrue("vendor.sha256 expects ${"0".repeat(64)}" in failure.message!!, failure.message)
+        assertTrue("vendor.sha256=<trusted 64 hex digits>" in failure.message!! && "#wrong-checksum" in failure.message!!)
         assertFalse(target.exists())
 
         ZipExtractor.extractIfChanged(zip, target, expectedSha256 = ZipExtractor.sha256(zip))
         assertTrue(File(target, "a.txt").isFile)
         assertFalse(ZipExtractor.isCurrent(zip, target, expectedSha256 = "1".repeat(64)), "another expected hash verifies again")
+    }
+
+    @Test
+    fun `a cached pin is verified again without extracting an unchanged delivery`() {
+        val archive = zip("sdk.zip", "a.txt" to "a")
+        val pin = ZipExtractor.sha256(archive)
+        ZipExtractor.extractIfChanged(archive, target, pin)
+        val sentinel = File(target, "sentinel").apply { writeText("keep") }
+        ZipExtractor.extractIfChanged(archive, target, pin)
+        assertTrue(sentinel.exists())
+        zip("sdk.zip", "a.txt" to "b")
+        assertFalse(ZipExtractor.isCurrent(archive, target, pin))
+        assertThrows<GradleException> { ZipExtractor.extractIfChanged(archive, target, pin) }
+        assertEquals("a", File(target, "a.txt").readText())
+        ZipExtractor.extractIfChanged(archive, target, ZipExtractor.sha256(archive))
+        assertEquals("b", File(target, "a.txt").readText())
+        assertFalse(sentinel.exists())
     }
 }

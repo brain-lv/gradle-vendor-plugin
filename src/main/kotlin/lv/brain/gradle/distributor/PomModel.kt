@@ -12,30 +12,39 @@ import org.w3c.dom.Element
 internal object PomModel {
     private val PLACEHOLDER = Regex("\\$\\{([^}]+)}")
 
-    fun dependencies(root: Element): Set<String> {
-        val coords = LinkedHashSet<String>()
+    data class Dependency(val coordinate: String, val version: String?)
+
+    fun dependencies(root: Element): Set<Dependency> {
         val props = properties(root)
-        val childNodes = root.childNodes
-        for (i in 0 until childNodes.length) {
-            val node = childNodes.item(i) as? Element ?: continue
-            if (node.tagName != "dependencies") continue
-            val depNodes = node.getElementsByTagName("dependency")
-            for (j in 0 until depNodes.length) {
-                val el = depNodes.item(j) as? Element ?: continue
-                val scope = childText(el, "scope") ?: "compile"
-                val optional = childText(el, "optional")?.equals("true", ignoreCase = true) == true
-                val groupId = resolve(childText(el, "groupId"), props)
-                val artifactId = resolve(childText(el, "artifactId"), props)
-                if (!optional &&
-                    (scope == "compile" || scope == "runtime") &&
-                    !groupId.isNullOrBlank() &&
-                    !artifactId.isNullOrBlank()
-                ) {
-                    coords.add("$groupId:$artifactId")
-                }
+        fun coordinate(el: Element): String? {
+            val group = resolve(childText(el, "groupId"), props) ?: return null
+            val artifact = resolve(childText(el, "artifactId"), props) ?: return null
+            return "$group:$artifact"
+        }
+
+        // A managed version refines an actual declaration. Management alone never creates an edge.
+        val managed = mutableMapOf<String, String>()
+        child(root, "dependencyManagement")?.let { management ->
+            for (el in declarations(management)) {
+                if ((childText(el, "type") ?: "jar") != "jar" || childText(el, "classifier") != null) continue
+                val key = coordinate(el) ?: continue
+                managed[key] = resolve(childText(el, "version"), props) ?: continue
             }
         }
-        return coords
+        val result = linkedSetOf<Dependency>()
+        for (el in declarations(root)) {
+            val scope = childText(el, "scope") ?: "compile"
+            if (scope != "compile" && scope != "runtime") continue
+            if (childText(el, "optional")?.equals("true", ignoreCase = true) == true) continue
+            val key = coordinate(el) ?: continue
+            result.add(Dependency(key, resolve(childText(el, "version"), props) ?: managed[key]))
+        }
+        return result
+    }
+
+    private fun declarations(parent: Element): List<Element> {
+        val nodes = child(parent, "dependencies")?.childNodes ?: return emptyList()
+        return (0 until nodes.length).mapNotNull { nodes.item(it) as? Element }.filter { it.tagName == "dependency" }
     }
 
     fun mentions(root: Element): Set<String> {

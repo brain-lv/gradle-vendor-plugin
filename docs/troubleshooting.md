@@ -1,3 +1,11 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Troubleshooting
 
 Start from what you see. Each entry says what to run or read, and which setting changes it. The full list of messages is in [Errors and what they mean](reference.md#errors-and-what-they-mean).
@@ -62,6 +70,30 @@ Not set, so their defaults apply:
 2. If the classes come from a jar the vendor did not ship, add it to the vendor folder. If they are optional, name them in `vendor.dependencies.ignore`. See [Delivering installations](delivery-checks.md#delivering-installations).
 3. A dependency the bytecode scan cannot see, such as one loaded by reflection, is added by hand with `vendor.dependencies.add=from->to`. See [Fixing dependencies by hand](distributor.md#fixing-dependencies-by-hand).
 
+## A dependency appears directly under the bundle
+
+Run `./gradlew dependencies --configuration compileClasspath` in the consumer project.
+If Spring Boot brings in Spring Context, expect Context only below Boot. A shared
+dependency such as Spring Core can appear under two libraries that both need it.
+Gradle marks a repeated subtree with `(*)`.
+
+If Gradle shows the expected tree but IntelliJ shows extra direct entries, reload the Gradle project.
+If both show duplicates, check the bundle's `ivy/<bundle-group>/<category>-<version>/<category>-<version>.module`
+inside the actual ZIP. The `apiElements` dependencies are the direct compile entries and
+`runtimeElements` lists the direct runtime entries. A rescan alone leaves an existing ZIP unchanged.
+Rebuild with `./gradlew packageVendorDistribution --rerun-tasks`, point the consumer at the new
+distribution and update its checksum from the trusted distributor output.
+
+Open `build/vendor/module-dependencies.json` and check the parent's `dependsOn` list.
+For example, if Spring Boot declares Spring Core 6.1.3 and the folder also contains 5.3.0,
+the older copy can still appear directly under the bundle because the bundle includes both jars.
+
+`No unique version matched` means several jars share the requested group and artifact and
+the embedded POM cannot identify one of them. The distributor skips that POM link.
+Remove unintended copies or set `vendor.dependencies.add=from->to` using the actual module IDs.
+Run `./gradlew generateVendorIvyRepo --rerun-tasks` and check the graph again.
+See [Fixing dependencies by hand](distributor.md#fixing-dependencies-by-hand).
+
 ## The same library is on the classpath twice
 
 `Vendor runtime jars clash with the dependencies of ...`, or `Vendor jars share classes with other jars of the runtime classpath`: the vendor ships a copy of a library your build also gets from Maven. Exclude one of the two, or list it in `vendor.clashIgnore`. See [Vendor jars that clash with your own dependencies](consumer.md#vendor-jars-that-clash-with-your-own-dependencies).
@@ -89,3 +121,136 @@ Open an issue at <https://github.com/brain-lv/gradle-vendor-plugin/issues> and a
 - the output of `./gradlew vendorConfig`, which hides secrets;
 - the failing command with `--info`;
 - the files in `build/vendor/logs/`.
+
+## ZIP verification in 5.0.0
+
+**Unverified ZIP** means a download could inject code. Copy the distributor's
+`vendor.sha256=…` line through a trusted channel, or set
+`vendor.signing.publicKey` to the trusted Ed25519 public key. Publish the
+adjacent .sig when signing with `vendor.signing.key`. A configured pin or
+signature must pass before extraction, including with a local ZIP.
+
+**Unsafe ZIP transport** means switch to HTTPS. For an isolated test server
+only, `vendor.allowHttp=true` permits HTTP and warns about exposed traffic.
+It still requires a checksum or key. Separately, `vendor.verify=false`
+permits a missing pin and warns, but still requires HTTPS.
+If migrating from the preview, replace the combined opt-out with only the
+exception you need. Unpinned HTTP requires both exceptions.
+Remove `vendor.allowInsecureProtocol=false` for that HTTP test. Setting
+allowInsecureProtocol alone no longer suffices. Never send credentials over HTTP.
+Verification defaults to true. Use `vendor.<name>.verify` and `vendor.<name>.allowHttp` for named deliveries.
+Unpinned `vendor.localZip` warns and prints the digest. Local directories are trusted.
+For **Illegal ZIP entry outside target directory**, reject the archive and
+request a clean delivery.
+
+Distributor policy for CI
+
+```properties
+vendor.licenses.deny=GPL-*, AGPL-*
+vendor.strict=true
+```
+
+Denied licences fail. Strict mode also fails unknown licences and missing classes.
+
+## Sample presets
+
+[Simple](../samples/01-simple/vendor.properties) bundles one folder.
+[Enterprise](../samples/02-enterprise/vendor.properties) adds two categories,
+strict checks, licence policy and API filtering. [Patched](../samples/03-patched/vendor.properties)
+applies numbered fixes. These are editable property sets. Copy the file,
+change paths and groups, and run `./gradlew sampleSimple` (or `sampleEnterprise`, `samplePatched`)
+from the root to print the sample settings and build. For an already applied
+patch, review build/reports/vendor-patches and retire the redundant step.
+
+## First run
+
+### Java is missing
+
+If the launcher cannot find `javac`, install a full JDK 17 or 21. Put its bin directory on PATH and point JAVA_HOME to the JDK root. Check `java -version` and `javac -version` in the same terminal before retrying.
+
+### No cached version available
+
+The first run downloads the wrapper, plugin dependencies and Apache Commons. Remove `--offline`, check the Gradle proxy settings and rerun `./gradlew sampleSimple` or `.\gradlew.bat sampleSimple` on Windows. Do not disable ZIP verification to fix dependency downloads.
+
+## Missing pin
+
+An unverified ZIP can contain substituted code. Get the distributor's trusted `vendor.sha256=` line or configure `vendor.signing.publicKey`. For an isolated test only, `vendor.verify=false` permits a missing pin. It does not allow HTTP.
+
+## HTTP transport
+
+HTTP exposes traffic. Switch `vendor.url` to HTTPS. For loopback tests use `vendor.allowHttp=true` with a trusted pin. Remove any conflicting `vendor.allowInsecureProtocol=false`. Never send credentials over HTTP.
+
+## Wrong checksum
+
+Stop and confirm the intended version with the distributor. A different hash could indicate tampering. Obtain the correct archive and a separately trusted `vendor.sha256=` line. Never copy a failed download's observed digest into policy.
+
+## Unsafe entry
+
+Reject a ZIP containing paths outside the target directory. Ask the distributor to review its inputs and rerun `./gradlew packageVendorDistribution`.
+
+## Bad signature
+
+Check that the ZIP and adjacent .sig came from the same release. Ask the owner to run `./gradlew packageVendorDistribution` with the approved private key. Confirm the trusted public key independently before any rotation.
+
+## Version clash
+
+Match the version in the application's dependencies to the vendor release, or remove the redundant declaration. Run `./gradlew verifyVendorClasspath` before testing runtime behaviour.
+
+## Licence denied
+
+Replace the offending JAR with an approved version and run `./gradlew resolveVendorModules`. Do not bypass an explicit deny rule by relabelling a third-party JAR.
+
+## Patch failure
+
+Review the named file and step in build/reports/vendor-patches. Update the diff or retire a change already included upstream. Run `./gradlew checkVendorPatches` before packaging.
+
+## Integration test JDK
+
+In this repository only, `-PintegrationJava=21` selects JDK 21 for the TestKit
+matrix. The default is 17. For a missing toolchain, install the requested JDK
+and JDK 17, then check `./gradlew javaToolchains`.
+
+## Standalone recognizer cannot find a remote artifact
+
+Use [the recognizer settings file](recognizer.md#optional-repository-searches).
+The one-argument Java method and CLI command are offline by default. Local Maven
+coordinates or matching rules skip the search. Use the search API base for a
+compatible server. A download-only repository may return 404, leaving you
+with a local estimate. An HTML login page causes an invalid search response.
+Use the final HTTPS URL because the recognizer rejects redirects.
+
+For HTTP 401 or 403, check search permissions, the environment variable named
+by `vendor.identify.passwordEnv` and whether the service expects a username.
+Use an Artifactory cache repository key visible to that account. For timeouts,
+check JVM proxy and trust settings before increasing
+`vendor.identify.timeoutSeconds`. To stop sending filenames, set
+`vendor.identify.byName=false`. To stop all remote queries, set
+`vendor.identify=off`.
+
+## Vendor version conflict
+
+If two bundles require different versions of the same group and artifact, put them on separate classpaths or in separate projects. Review the versions named in the error. To manage resolution yourself set `vendor.alignVersions=false` in the consumer's `vendor.properties`. For `Invalid vendor.alignVersions`, use `true` or `false`. [Alignment guide](consumer.md#automatic-bundle-version-alignment)
+
+## SDK catalog missing or invalid
+
+For `No bundles found`, check that `vendor.version` matches the selected distribution and the SDK contains category bundles. Remove `vendor.catalog` to disable the catalog.
+
+For an invalid or duplicate name, choose an unused name such as `vendor.catalog=vendorLibs`. Start with a lowercase ASCII letter followed by one or more letters or digits. Avoid `vendor` and existing catalogs such as `libs`. Refresh Gradle and use IDE completion to see bundle and library aliases. See [SDK catalog setup](consumer.md#use-the-sdk-version-catalog).
+
+## Maven verification
+
+**Invalid rule** — put the licence last, for example `vendor.rule.1=^(acme-.*)-([0-9].*)[.]jar$ -> com.acme license=LicenseRef-Contract`. Use one identifier without spaces. Check `vendor.maven.excludeLicenses` if a library is unexpectedly skipped.
+
+**Invalid vendor.maven.exclude** — use `vendor.maven.exclude=acme-*.jar,org.example:private-*`. Omit paths and versions from coordinate patterns. If identification skips too many JARs, narrow the artifact pattern. [See how unknown groups are handled](maven-verification.md#keep-vendor-jars-local).
+
+* **differs** — a vendor rebuild or backport may be legitimate. Confirm the reference repository, obtain the change record and compare the changed entries before approving anything.
+* **not verified** — confirm access, credentials and TLS trust, then run `./gradlew verifyVendorAgainstMaven` online. For a strict failure read `build/reports/vendor-maven-check/failure.html`.
+* **Invalid modification approval** — supply every field in `vendor.verify.allow=group:artifact:version|vendorSHA256|reason|ticket|YYYY-MM-DD`. Use a real vendor hash and UTC expiry.
+* Set `vendor.verify.mode=warn` to investigate. Use a clean HTTPS repository URL without credentials and set both `VENDOR_VERIFY_USERNAME` and `VENDOR_VERIFY_PASSWORD` for private mirrors. See [all verdicts](maven-verification.md).
+
+## Upgrade checks in 5.0.0
+
+- **Found as different files** — compare the two hashes and paths. Request corrected vendor files. Distinct filenames can use separate `vendor.rule.<n>` entries when embedded Maven coordinates do not already determine the identity.
+- **Would downgrade** — inspect `./gradlew dependencyInsight --configuration runtimeClasspath --dependency commons-lang3`. To preserve normal resolution for this module set `vendor.alignment.exclude=org.apache.commons:commons-lang3`.
+- **Supply extension JARs** — run `./gradlew checkVendorCompatibility --baseline=previous.zip -Pvendor.extensions=extensions` with compiled JARs in that directory.
+- **Removed SDK references** — open `build/reports/vendor-compatibility/index.html`, update the affected extension and rebuild it. If a baseline JAR is missing, provide the complete earlier ZIP.

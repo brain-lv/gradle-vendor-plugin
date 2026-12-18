@@ -1,0 +1,13 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
+Run from a Git checkout with a JDK 17+ and first-run access to Gradle and Maven Central.
+
+Linux or macOS    ./gradlew sitePreview
+Windows           .\gradlew.bat sitePreview
+
+Open http://127.0.0.1:8000/ and stop with Ctrl+C. Rerun after changing pages.
+Use ./gradlew siteBuild to check links and generate build/pages without serving.

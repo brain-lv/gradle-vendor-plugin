@@ -55,7 +55,12 @@ internal object VendorConfigReport {
         }
     }
 
-    private fun display(setting: VendorSetting): String = if (isSecret(setting.key)) MASK else setting.value.orEmpty()
+    private fun display(setting: VendorSetting): String {
+        if (isSecret(setting.key)) return MASK
+        val value = setting.value.orEmpty()
+        if (setting.key in setOf("vendor.verify.repository", "vendor.mavenCheck.url") && value.any { it in "@?#" }) return MASK
+        return value
+    }
 
     /** Passwords, tokens and private keys are never printed. */
     internal fun isSecret(key: String): Boolean {

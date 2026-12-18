@@ -128,8 +128,8 @@ open class GroupRulesSpec {
      * @param regex matched against the whole file name, such as `^(spring-[a-z-]+)-(\d.*)\.jar$`.
      */
     @JvmOverloads
-    fun file(regex: String, group: String, origin: String? = null) {
-        rules += parse("file(\"$regex\", ...)", "$regex -> ${target(group, origin)}")
+    fun file(regex: String, group: String, origin: String? = null, license: String? = null) {
+        rules += parse("file(\"$regex\", ...)", "$regex -> ${target(group, origin, license)}")
     }
 
     /**
@@ -137,20 +137,21 @@ open class GroupRulesSpec {
      * name and version come from the file name.
      */
     @JvmOverloads
-    fun packages(packages: List<String>, group: String, origin: String? = null) {
-        rules += parse("packages(${packages.joinToString()}, ...)", "${GroupRule.PACKAGE_PREFIX}${packages.joinToString(",")} -> ${target(group, origin)}")
+    fun packages(packages: List<String>, group: String, origin: String? = null, license: String? = null) {
+        rules += parse("packages(${packages.joinToString()}, ...)", "${GroupRule.PACKAGE_PREFIX}${packages.joinToString(",")} -> ${target(group, origin, license)}")
     }
 
     /** [packages] for one package. */
     @JvmOverloads
-    fun packages(pkg: String, group: String, origin: String? = null) = packages(listOf(pkg), group, origin)
+    fun packages(pkg: String, group: String, origin: String? = null, license: String? = null) = packages(listOf(pkg), group, origin, license)
 
     /** A rule written as a `vendor.rule.<n>` value: `<regex> -> <group> [origin]` or `package:<packages> -> <group> [origin]`. */
     fun add(rule: String) {
         rules += parse("add(\"$rule\")", rule)
     }
 
-    private fun target(group: String, origin: String?) = group.trim() + (origin?.let { " ${it.trim()}" } ?: "")
+    private fun target(group: String, origin: String?, license: String?) =
+        group.trim() + (origin?.let { " ${it.trim()}" } ?: "") + (license?.let { " license=${it.trim()}" } ?: "")
 
     private fun parse(where: String, raw: String): GroupRule =
         runCatching { GroupRule.parse("rules { $where }", raw) }.getOrElse { throw org.gradle.api.GradleException(it.message ?: "Invalid rule $where", it) }

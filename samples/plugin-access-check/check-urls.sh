@@ -8,11 +8,18 @@
 # Checks each file Gradle downloads for lv.brain.vendor-distributor, with curl, and says which one fails.
 #
 #   samples/plugin-access-check/check-urls.sh [version] [repository]
-#   samples/plugin-access-check/check-urls.sh 4.0.0 https://acme.jfrog.io/artifactory/gradle-plugins
+#   samples/plugin-access-check/check-urls.sh "" https://acme.jfrog.io/artifactory/gradle-plugins
 #
 # Credentials, when the repository needs them: REPO_USER and REPO_PASSWORD in the environment.
 set -u
-VERSION="${1:-4.0.0}"
+VERSION="${1:-}"
+if [[ -z "$VERSION" ]]; then
+  VERSION=$(sed -n 's/^pluginVersion=//p' "$(dirname "$0")/../../gradle/version.properties")
+fi
+if [[ ! "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+([-.][A-Za-z0-9.-]+)?$ ]]; then
+  echo "Pass a version or set pluginVersion in gradle/version.properties." >&2
+  exit 2
+fi
 REPO="${2:-https://plugins.gradle.org/m2}"
 REPO="${REPO%/}"
 AUTH=()

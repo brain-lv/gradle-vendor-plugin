@@ -15,7 +15,7 @@ import java.io.File
  *
  * @property version `vendor.version`: the distribution version to use.
  * @property distributionUrl `vendor.url`: download URL, `{version}` is replaced with [version].
- * @property allowInsecureProtocol `vendor.allowInsecureProtocol`: allows a plain `http://` URL.
+ * @property allowInsecureProtocol `vendor.allowHttp`: explicitly permits a plain `http://` URL.
  * @property localZipOverride `vendor.localZip`: a local distribution ZIP used instead of downloading.
  * @property localVendorDirOverride `vendor.localDir`: a local vendor folder used in place.
  * @property cacheMode `vendor.cacheMode`: `gradle` (`~/.gradle/caches/vendor-sdk`) or `project` (`.vendor/`).
@@ -46,11 +46,18 @@ data class ConsumerVendorConfig(
     val duplicateClasses: String = "warn",
     val signingPublicKey: String? = null,
     val name: String? = null,
-    val ideFullJars: Boolean = true
+    val ideFullJars: Boolean = true,
+    val verify: Boolean = VERIFY_DEFAULT,
+    val catalog: String? = null,
+    val alignVersions: Boolean = true,
+    val alignmentMode: String = "vendor",
+    val downgrade: String = "warn",
+    val alignmentExclude: List<String> = emptyList()
 ) {
     /** The name used in messages: `default` for the unnamed distribution. */
     val displayName: String get() = name ?: "default"
     companion object {
+        private const val VERIFY_DEFAULT = true
         private val RESERVED_NAMES = setOf(
             "default", "signing", "publish", "diff", "zip", "slimzip", "rule", "category", "local", "cache", "distributions"
         )
@@ -90,7 +97,14 @@ data class ConsumerVendorConfig(
             require(clashCheck in setOf("auto", "true", "false")) {
                 "Invalid vendor.clashCheck '$clashCheck'. Use auto, true or false."
             }
+            fun option(key: String, default: String, vararg choices: String): String =
+                (src.get(key)?.trim() ?: default).also {
+                    require(it in choices) { "Invalid $key. Choose ${choices.joinToString()}." }
+                }
             val shared = ConsumerVendorConfig(
+                alignmentMode = option("vendor.alignment.mode", "vendor", "vendor", "prefer", "report", "off"),
+                downgrade = option("vendor.alignment.downgrade", "warn", "warn", "fail", "allow"),
+                alignmentExclude = src.get("vendor.alignment.exclude").orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() },
                 version = "",
                 distributionUrl = null,
                 allowInsecureProtocol = false,
@@ -103,6 +117,9 @@ data class ConsumerVendorConfig(
                     ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
                 gitExclude = src.gitExclude(),
                 duplicateClasses = VendorKeys.checkLevel(VendorKeys.CHECK_DUPLICATE_CLASSES, src.strict(), src.checksOff(), "warn"),
+                alignVersions = src.get("vendor.alignVersions")?.let {
+                    requireNotNull(it.toBooleanStrictOrNull()) { "Invalid vendor.alignVersions '$it'. Use true or false." }
+                } ?: true,
                 ideFullJars = src.get("vendor.ideFullJars")?.let {
                     requireNotNull(it.trim().toBooleanStrictOrNull()) { "Invalid vendor.ideFullJars '$it'. Use true or false." }
                 } ?: true
@@ -123,8 +140,8 @@ data class ConsumerVendorConfig(
             val version = get("version", "VERSION")
                 ?: error("Missing required '${key("version")}' in vendor.properties, vendor.local.properties, or -P${key("version")}")
             val distributionUrl = get("url", "URL")
-            val allowInsecure = get("allowInsecureProtocol")?.toBooleanStrictOrNull()
-                ?: (distributionUrl?.startsWith("http://", ignoreCase = true) == true)
+            val verify = get("verify")?.toBooleanStrictOrNull() ?: VERIFY_DEFAULT
+            val allowInsecure = get("allowHttp") == "true" && get("allowInsecureProtocol") != "false"
             val publicKey = (get("signing.publicKey", "SIGNING_PUBLIC_KEY") ?: name?.let { src.get("vendor.signing.publicKey", "VENDOR_SIGNING_PUBLIC_KEY") })
                 ?.let { VendorSignature.readKeyText(it, src::resolvePath) }
                 ?.also { VendorSignature.publicKey(it) }
@@ -133,6 +150,12 @@ data class ConsumerVendorConfig(
                 version = version,
                 distributionUrl = distributionUrl,
                 allowInsecureProtocol = allowInsecure,
+                verify = verify,
+                catalog = get("catalog")?.also {
+                    require(it.matches(Regex("[a-z][a-zA-Z0-9]+")) && it != "vendor") {
+                        "Invalid ${key("catalog")}. Choose an unused catalog name, for example ${key("catalog")}=vendorLibs."
+                    }
+                },
                 localZipOverride = get("localZip", "LOCAL_ZIP")?.let { src.resolvePath(it) },
                 localVendorDirOverride = get("localDir", "LOCAL_DIR")?.let { src.resolvePath(it) },
                 authToken = get("authToken", "AUTH_TOKEN"),

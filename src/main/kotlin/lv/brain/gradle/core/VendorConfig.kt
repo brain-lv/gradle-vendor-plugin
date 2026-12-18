@@ -111,7 +111,11 @@ data class DistributorVendorConfig(
     val licensesAllow: List<String> = emptyList(),
     val licensesDeny: List<String> = emptyList(),
     val licensesUnknown: String = "warn",
-    val jarGroup: String = group
+    val jarGroup: String = group,
+    val verificationMode: String = "warn",
+    val verificationAllow: String = "",
+    val mavenExclude: String = "",
+    val mavenExcludeLicenses: String = ""
 ) {
     /** Whether `vendor-sdk-<version>-slim.zip` is built. */
     val slimZip: Boolean get() = zipMode != ZIP_FULL
@@ -294,7 +298,17 @@ data class DistributorVendorConfig(
                 diffBaseline = src.get("vendor.diff.baseline")?.let { src.resolvePath(it) },
                 signingKeyFile = src.get("vendor.signing.key")?.let { src.resolvePath(it) },
                 jpmsCheck = level(VendorKeys.CHECK_JPMS),
-                mavenCheckUrl = src.get("vendor.mavenCheck.url", "VENDOR_MAVEN_CHECK_URL") ?: "https://repo.maven.apache.org/maven2",
+                verificationMode = src.get("vendor.verify.mode", "VENDOR_VERIFY_MODE")?.lowercase()
+                    ?: when (level(VendorKeys.CHECK_MAVEN)) {
+                        "fail" -> "strict"
+                        "off" -> "off"
+                        else -> "warn"
+                    },
+                mavenExcludeLicenses = src.get("vendor.maven.excludeLicenses", "VENDOR_MAVEN_EXCLUDE_LICENSES").orEmpty(),
+                mavenExclude = src.get("vendor.maven.exclude", "VENDOR_MAVEN_EXCLUDE").orEmpty(),
+                verificationAllow = src.get("vendor.verify.allow", "VENDOR_VERIFY_ALLOW").orEmpty(),
+                mavenCheckUrl = src.get("vendor.verify.repository", "VENDOR_VERIFY_REPOSITORY")
+                    ?: src.get("vendor.mavenCheck.url", "VENDOR_MAVEN_CHECK_URL") ?: "https://repo.maven.apache.org/maven2",
                 mavenCheckFailOn = mavenFailOn(strict, checksOff),
                 licensesAllow = DependencyExcludes.parseList(src.get("vendor.licenses.allow")),
                 licensesDeny = DependencyExcludes.parseList(src.get("vendor.licenses.deny")),

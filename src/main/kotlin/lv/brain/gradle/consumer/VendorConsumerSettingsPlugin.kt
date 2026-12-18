@@ -41,6 +41,9 @@ internal data class VendorDistributionContext(
     val onlyModules: List<String>? = null
 ) {
     val layout: VendorLayout by lazy { VendorLayout.read(vendorHomeDir) }
+    val bundles = if (config.alignVersions || config.catalog != null) {
+        VendorCatalog.bundles(vendorHomeDir, config.version)
+    } else emptyMap()
     val repositoryName: String get() = "VendorConsumerLocalIvy_" + (config.name?.let { "${it}_" } ?: "") + config.version
 }
 
@@ -81,7 +84,7 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             File(settings.gradle.gradleUserHomeDir, "caches/vendor-sdk")
         }
 
-        val roots = configs.map { config ->
+        val destinations = configs.map { config ->
             val archiveName = config.localZipOverride?.name
                 ?: config.distributionUrl?.replace("{version}", config.version)?.substringBefore('?')?.substringAfterLast('/')
             val variant = if (archiveName?.endsWith("-slim.zip", ignoreCase = true) == true) "-slim" else ""
@@ -89,15 +92,32 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             config to (config.localVendorDirOverride ?: File(folder, config.version + variant))
         }
 
-        for ((config, root) in roots) {
+        val roots = destinations.map { (config, root) ->
             val remoteZipUrl = if (config.localVendorDirOverride == null && config.localZipOverride == null) {
                 val prefix = config.name?.let { "vendor.$it." } ?: "vendor."
                 val rawUrl = config.distributionUrl
                     ?: error("Either '${prefix}url', '${prefix}localZip', or '${prefix}localDir' must be configured.")
-                URI(rawUrl.replace("{version}", config.version))
+                val uri = URI(rawUrl.replace("{version}", config.version))
+                val display = URI(uri.scheme, null, uri.host, uri.port, uri.path, null, null)
+                val http = uri.scheme.equals("http", true)
+                require(uri.scheme.equals("https", true) || (http && config.allowInsecureProtocol)) {
+                    "Unsafe ZIP transport for $display. HTTP exposes traffic. Use HTTPS or, for isolated tests, " +
+                        "set ${prefix}allowHttp=true and remove ${prefix}allowInsecureProtocol=false. " +
+                        "https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#http-transport"
+                }
+                require(!config.verify || config.sha256 != null || config.signingPublicKey != null) {
+                    "Unverified ZIP $display could inject code. Set ${prefix}sha256=<64 hex digits> or ${prefix}signing.publicKey=<public key> " +
+                        "in vendor.properties, or explicitly opt out with ${prefix}verify=false. " +
+                        "https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#missing-pin"
+                }
+                if (http) logger.warn("Vendor: HTTP exposes traffic for $display (${prefix}allowHttp=true)")
+                if (!config.verify) {
+                    logger.warn("Vendor: missing ZIP pins permitted for $display (${prefix}verify=false). Configured checks still apply.")
+                }
+                uri
             } else null
             if (remoteZipUrl != null) settings.buildscript.repositories.addVendorArchiveRepositories(config, remoteZipUrl)
-            ensureUnpacked(settings, config, root)
+            config to ensureUnpacked(settings, config, root)
         }
 
         val onlyModules = if (roots.size > 1) VendorDistributionOverlap.check(roots) else null
@@ -109,6 +129,20 @@ class VendorConsumerSettingsPlugin @Inject constructor(
 
         registerVendorPlugins(settings, contexts)
         settings.dependencyResolutionManagement {
+            contexts.forEach { distribution ->
+                distribution.config.catalog?.let { name ->
+                    require(name !in versionCatalogs.names) {
+                        "Version catalog '$name' already exists. Set vendor.catalog to a unique name for each distribution."
+                    }
+                    val aliases = VendorCatalog.entries(distribution)
+                    versionCatalogs.create(name) {
+                        aliases.forEach { (key, module) ->
+                            version(key) { strictly(module.version) }
+                            library(key, module.group, module.artifact).versionRef(key)
+                        }
+                    }
+                }
+            }
             repositories {
                 contexts.forEach { addVendorIvyRepository(it.repositoryName, it.vendorHomeDir, it.onlyModules) }
             }
@@ -177,7 +211,7 @@ private fun RepositoryHandler.addVendorArchiveRepositories(config: ConsumerVendo
     fun repository(suffix: String, pattern: String, artifactModule: String) = ivy {
         name = "VendorDistributionArchiveRepo" + (config.name?.let { "_$it" } ?: "") + suffix
         url = baseUri
-        if (config.allowInsecureProtocol || remoteZipUrl.scheme.equals("http", ignoreCase = true)) {
+        if (remoteZipUrl.scheme.equals("http", true) && config.allowInsecureProtocol) {
             isAllowInsecureProtocol = true
         }
         patternLayout {
@@ -207,7 +241,7 @@ private const val ARCHIVE_GROUP = "lv.brain.vendor.dist"
 
 private fun archiveModule(config: ConsumerVendorConfig) = config.name ?: "vendor-sdk"
 
-private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, vendorRoot: File) {
+private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, vendorRoot: File): File {
     val prefix = config.name?.let { "vendor.$it." } ?: "vendor."
     val localDir = config.localVendorDirOverride
     if (localDir != null) {
@@ -215,24 +249,31 @@ private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, ven
         val ivyDir = File(localDir, "ivy")
         require(ivyDir.exists()) { "Expected Ivy repository directory not found at: ${ivyDir.absolutePath}" }
         VendorLayout.requireCurrent(localDir)
-        return
+        return localDir
     }
 
-    val localZip = config.localZipOverride
-    if (localZip != null) {
-        require(localZip.isFile) { "Configured ${prefix}localZip does not exist: $localZip" }
-        VendorUnpackSource.ensure(
-            settings, vendorRoot, localZip, config.sha256, File(localZip.path + VendorSignature.SUFFIX), config.signingPublicKey
-        )
-        return
+    val local = config.localZipOverride
+    val zip = local ?: resolveArchive(settings, config, "zip")
+    require(zip.isFile) { "Configured ${prefix}localZip does not exist: $zip" }
+    val digest by lazy { lv.brain.gradle.core.ZipExtractor.sha256(zip) }
+    if (local != null && config.sha256 == null && config.signingPublicKey == null) {
+        org.gradle.api.logging.Logging.getLogger(VendorConsumerSettingsPlugin::class.java)
+            .warn("Vendor: unverified local ZIP. Pin with ${prefix}sha256=$digest")
     }
-
-    if (VendorUnpackSource.isReady(settings, vendorRoot)) return
-    val zip = resolveArchive(settings, config, "zip")
     val signature = config.signingPublicKey?.let {
-        runCatching { resolveArchive(settings, config, "sig") }.getOrNull()
+        if (local != null) File(zip.path + VendorSignature.SUFFIX)
+        else runCatching { resolveArchive(settings, config, "sig") }.getOrNull()
     }
-    VendorUnpackSource.ensure(settings, vendorRoot, zip, config.sha256, signature, config.signingPublicKey)
+    // Preserve the documented project-local layout. Shared repositories must never
+    // replace another project's live classpath, even when both use version 1.0.
+    val destination = if (config.cacheMode.equals("project", true)) vendorRoot else {
+        val source = listOf(local?.canonicalPath ?: config.distributionUrl, config.signingPublicKey, config.sha256)
+            .joinToString("\u0000")
+        val key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray()))
+        File(vendorRoot, "$key/${config.sha256 ?: digest}")
+    }
+    VendorUnpackSource.ensure(settings, destination, zip, config.sha256, signature, config.signingPublicKey)
+    return destination
 }
 
 private fun registerVendorPlugins(settings: Settings, contexts: List<VendorDistributionContext>) {
@@ -464,6 +505,7 @@ class VendorConsumerProjectPlugin : Plugin<Project> {
             ?.get(VENDOR_CONTEXT_KEY) as? ResolvedVendorContext
         if (ctx != null) {
             ext.use(ctx)
+            if (ctx.config.alignVersions) VendorAlignment.register(project, ctx)
             VendorClasspathChecks.register(project, ctx)
             VendorDependencyAnalysisTasks.register(project, ctx)
             VendorIdeSync.register(project, ctx)

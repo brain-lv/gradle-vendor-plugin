@@ -1,0 +1,32 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+ */
+
+// Separate diagnostic runs only. Resolve before measuring Java compilation.
+if (gradle.parent == null) {
+    def start
+    gradle.beforeSettings { start = System.nanoTime() }
+    gradle.settingsEvaluated { println "Vendor settings ns=${System.nanoTime() - start}" }
+    gradle.rootProject { project ->
+        project.afterEvaluate {
+            def resolve = project.tasks.register('resolveProfile') {
+                doLast {
+                    def before = System.nanoTime()
+                    project.configurations.compileClasspath.files
+                    project.configurations.runtimeClasspath.files
+                    println "Vendor resolution ns=${System.nanoTime() - before}"
+                }
+            }
+            project.tasks.named('verifyVendorClasspath').configure { dependsOn resolve }
+            project.tasks.named('compileJava').configure {
+                dependsOn resolve
+                def before
+                doFirst { before = System.nanoTime() }
+                doLast { println "Vendor compile ns=${System.nanoTime() - before}" }
+            }
+        }
+    }
+}

@@ -47,6 +47,17 @@ import java.util.zip.ZipInputStream
  */
 @DisableCachingByDefault(because = "Writes a report for people to read")
 abstract class DiffVendorDistributionTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val extensionsToCheck: org.gradle.api.file.ConfigurableFileCollection
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val patchReport: RegularFileProperty
+
+    @get:Input abstract val failOnImpact: org.gradle.api.provider.Property<Boolean>
+
     /** The earlier distribution ZIP. */
     @get:InputFile
     @get:Optional
@@ -102,18 +113,48 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
                     "or set vendor.diff.baseline."
             )
         if (!zip.isFile) throw GradleException("The baseline distribution $zip does not exist.")
-        val old = baselineGraph(zip).associateBy { key(it) }
-        val new = VendorIvyDependencyMapper.loadGraph(dependencyGraphFile.get().asFile).associateBy { key(it) }
+        val previous = baselineGraph(zip)
+        val current = VendorIvyDependencyMapper.loadGraph(dependencyGraphFile.get().asFile)
+        val multiple = previous.groupBy(::key).filterValues { it.size > 1 }.keys +
+            current.groupBy(::key).filterValues { it.size > 1 }.keys
+        fun index(modules: List<ResolvedModule>) = modules.associateBy {
+            if (key(it) in multiple) key(it) + ":" + it.version else key(it)
+        }
+        val old = index(previous)
+        val new = index(current)
         val root = vendorDir.get().asFile
 
-        val added = (new.keys - old.keys).sorted().map { id -> new.getValue(id).let { "$id:${it.version} (${it.jarRelativePath})" } }
-        val removed = (old.keys - new.keys).sorted().map { id -> old.getValue(id).let { "$id:${it.version} (${it.jarRelativePath})" } }
+        val added = (new.keys - old.keys).sorted().map { id -> new.getValue(id).let { "${key(it)}:${it.version} (${it.jarRelativePath})" } }
+        val removed = (old.keys - new.keys).sorted().map { id -> old.getValue(id).let { "${key(it)}:${it.version} (${it.jarRelativePath})" } }
         val changed = (old.keys intersect new.keys).sorted().mapNotNull { id -> compare(id, old.getValue(id), new.getValue(id), zip, root) }
 
         val out = reportDir.get().asFile.apply { mkdirs() }
         val report = linkedMapOf("baseline" to zip.name, "added" to added, "removed" to removed, "changed" to changed)
-        File(out, "diff.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(report)) + "\n")
-        File(out, "diff.txt").writeText(text(zip.name, added, removed, changed))
+        val extensions = extensionsToCheck.files.sortedBy { it.path }
+        if (name == "checkVendorCompatibility" && extensions.isEmpty()) {
+            throw GradleException("Supply extension JARs with -Pvendor.extensions=path/to/extensions or a single JAR.")
+        }
+        val impacts = if (extensions.isEmpty()) emptyList() else {
+            val removedApi = sortedSetOf<String>()
+            ZipFile(zip).use { archive ->
+                previous.forEach { module ->
+                    val entry = archive.getEntry(module.jarRelativePath)
+                        ?: throw GradleException("Missing ${module.jarRelativePath} in baseline. Supply the full SDK ZIP.")
+                    archive.getInputStream(entry).use { removedApi.addAll(api(it)) }
+                }
+            }
+            current.forEach { module -> File(root, module.jarRelativePath).inputStream().use { removedApi.removeAll(api(it)) } }
+            extensions.flatMap { ExtensionUsage.scan(it, removedApi) }
+        }
+        val patches = patchReport.orNull?.asFile?.readText()
+        val details = text(zip.name, added, removed, changed)
+        val full = report + mapOf("extensions" to extensions.map { it.name }, "affectedReferences" to impacts, "patches" to patches)
+        File(out, "diff.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(full)) + "\n")
+        File(out, "diff.txt").writeText(details + impacts.joinToString("\n") + "\n" + patches.orEmpty())
+        File(out, "index.html").writeText(ExtensionUsage.page(zip.name, removed, changed, added, extensions, impacts, patches))
+        if (failOnImpact.getOrElse(false) && impacts.isNotEmpty()) {
+            throw GradleException("Removed SDK references in extensions. Review $out/index.html and rebuild against the new SDK.")
+        }
         val breaking = changed.count { it.containsKey("apiRemoved") }
         logger.lifecycle(
             "Vendor diff against {}: {} jar(s) added, {} removed, {} changed ({} with removed public API). Report: {}",
@@ -133,6 +174,9 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
 
     internal fun compare(id: String, before: ResolvedModule, after: ResolvedModule, baselineZip: File, root: File): Map<String, Any?>? {
         val entry = linkedMapOf<String, Any?>("module" to id)
+        if (before.categories.toSet() != after.categories.toSet()) entry["bundles"] = "${before.categories} -> ${after.categories}"
+        if (before.compile != after.compile) entry["compile"] = "${before.compile} -> ${after.compile}"
+        if (before.licenses.toSet() != after.licenses.toSet()) entry["licenses"] = "${before.licenses} -> ${after.licenses}"
         if (before.version != after.version) entry["version"] = "${before.version} -> ${after.version}"
         val contentChanged = before.sha256 != null && after.sha256 != null && before.sha256 != after.sha256
         if (contentChanged) entry["content"] = "changed"
@@ -142,7 +186,10 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
         (depsAfter - depsBefore).sorted().takeIf { it.isNotEmpty() }?.let { entry["dependenciesAdded"] = it }
         (depsBefore - depsAfter).sorted().takeIf { it.isNotEmpty() }?.let { entry["dependenciesRemoved"] = it }
         if (contentChanged || before.version != after.version) entry.putAll(apiChanges(baselineZip, before.jarRelativePath, File(root, after.jarRelativePath)))
-        return entry.takeIf { it.size > 1 }
+        if (entry.size <= 1) return null
+        entry["before"] = before.jarRelativePath
+        entry["after"] = after.jarRelativePath
+        return entry
     }
 
     private fun apiChanges(baselineZip: File, oldJarPath: String, newJar: File): Map<String, Any> {
@@ -169,6 +216,9 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
         appendLine("Changed (${changed.size}):")
         for (entry in changed) {
             appendLine("  ${entry["module"]}")
+            for (field in listOf("bundles", "compile", "licenses", "before", "after")) {
+                entry[field]?.let { appendLine("      $field: $it") }
+            }
             entry["version"]?.let { appendLine("      version: $it") }
             entry["content"]?.let { appendLine("      content: $it") }
             entry["javaVersion"]?.let { appendLine("      Java version: $it") }
@@ -192,10 +242,10 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
                 var entry = zis.nextEntry
                 while (entry != null) {
                     val name = entry.name
-                    if (!entry.isDirectory && name.endsWith(".class") && !name.startsWith("META-INF/") &&
+                    if (!entry.isDirectory && name.endsWith(".class") && (!name.startsWith("META-INF/") || name.startsWith("META-INF/versions/")) &&
                         name != "module-info.class" && !name.endsWith("package-info.class")
                     ) {
-                        ClassReader(zis.readBytes()).accept(ApiCollector(result), ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+                        ClassReader(zis.readBytes()).accept(ApiCollector(result, if (name.startsWith("META-INF/versions/")) name.split('/').getOrNull(2) else null), ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
                     }
                     entry = zis.nextEntry
                 }
@@ -204,25 +254,41 @@ abstract class DiffVendorDistributionTask : DefaultTask() {
         }
     }
 
-    private class ApiCollector(private val out: MutableSet<String>) : ClassVisitor(Opcodes.ASM9) {
+    private class ApiCollector(private val out: MutableSet<String>, private val release: String?) : ClassVisitor(Opcodes.ASM9) {
         private var name = ""
         private var visible = false
+
+        private fun member(access: Int, id: String, signature: String?) {
+            out += id
+            val flags = access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC or Opcodes.ACC_FINAL or Opcodes.ACC_ABSTRACT)
+            out += "modifiers $flags $id"
+            if (signature != null) out += "generic $id $signature"
+        }
 
         private fun isApi(access: Int) = access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) != 0 && access and Opcodes.ACC_SYNTHETIC == 0
 
         override fun visit(version: Int, access: Int, name: String, signature: String?, superName: String?, interfaces: Array<out String>?) {
-            this.name = name.replace('/', '.')
+            this.name = (release?.let { "java$it:" } ?: "") + name.replace('/', '.')
             visible = access and Opcodes.ACC_PUBLIC != 0
-            if (visible) out += "class ${this.name}"
+            if (visible) {
+                out += "class ${this.name}"
+                out += "hierarchy ${this.name} $superName ${interfaces.orEmpty().sorted()}"
+                if (access and Opcodes.ACC_FINAL == 0) out += "extensible ${this.name}"
+                signature?.let { out += "generic ${this.name} $it" }
+            }
         }
 
         override fun visitField(access: Int, name: String, descriptor: String, signature: String?, value: Any?): FieldVisitor? {
-            if (visible && isApi(access)) out += "field ${this.name}.$name $descriptor"
+            if (visible && isApi(access)) {
+                val id = "field ${this.name}.$name $descriptor"
+                member(access, id, signature)
+                if (value != null) out += "constant $id $value"
+            }
             return null
         }
 
         override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?): MethodVisitor? {
-            if (visible && isApi(access) && name != "<clinit>") out += "method ${this.name}.$name$descriptor"
+            if (visible && isApi(access) && name != "<clinit>") member(access, "method ${this.name}.$name$descriptor", signature)
             return null
         }
     }

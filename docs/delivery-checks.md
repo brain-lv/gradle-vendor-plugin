@@ -1,3 +1,11 @@
+<!--
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+-->
+
 # Delivery checks
 
 [← Back to the README](../README.md)
@@ -24,7 +32,9 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
 
 **On the distributor side**
 
-* **Missing classes.** `resolveVendorModules` warns when vendor code uses classes that are in no vendor jar and not in the JDK, so a jar the vendor forgot to ship is found at build time, not as a `NoClassDefFoundError` at the customer:
+* **Missing classes.** In the HTML report, expand a JAR with a missing-class badge to see the exact names it references. Search for a fully qualified class name to find the affected JARs. The JSON report records these names under `missingClasses[].classesByModule`. Packages used only by open-source libraries appear separately as potentially optional dependencies.
+
+  `resolveVendorModules` warns when vendor code uses classes that are in no vendor jar and not in the JDK, so a jar the vendor forgot to ship is found at build time, not as a `NoClassDefFoundError` at the customer:
 
   ```
   Vendor: 3 class(es) in 1 package(s) are used by vendor jars but are in no vendor jar and not in the JDK (Java 17): org.slf4j (3 class(es), used by commons-lite). Add the missing jars to the vendor folder, leave them out with vendor.dependencies.ignore if they are optional, or add missingClasses to vendor.checks.off. --info lists the classes; module-dependencies.json has them under missingClasses.
@@ -60,7 +70,7 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
   ```properties
   vendor.ignore=org.example.term.ffm  # or in settings.gradle.kts: ignore.add("org.example.term.ffm")
   ```
-* **Bill of materials.** `generateVendorSbom` writes a CycloneDX SBOM (`vendor-sbom.cdx.json`) with every vendor jar, its SHA-256, its licenses (from the `pom.xml` or `Bundle-License`), a `pkg:maven` URL when the jar has real coordinates, and the dependencies. It is packaged into every distribution ZIP.
+* **Bill of materials.** `generateVendorSbom` writes a [CycloneDX](https://cyclonedx.org/) [software bill of materials (SBOM)](https://cyclonedx.org/capabilities/sbom/) (`vendor-sbom.cdx.json`) with every vendor jar, its SHA-256, its licenses (from the `pom.xml` or `Bundle-License`), a `pkg:maven` URL when the jar has real coordinates, and the dependencies. It is packaged into every distribution ZIP.
 * **Checksum.** `packageVendorDistribution` writes `vendor-sdk-<version>.zip.sha256` next to the ZIP. Publish it with the ZIP. To prove who built it as well, sign it: see [Signed distributions](#signed-distributions).
 * **Java module path.** Jars that work on the class path can fail on the module path. `resolveVendorModules` warns when one module name (from `module-info` or `Automatic-Module-Name`) is used by several jars, or when a package is split between named modules; `module-dependencies.json` lists every module name and every split package under `jpms`. `vendor.strict=true` makes it an error, `vendor.checks.off=jpms` turns it off.
 * **What changed.** `./gradlew diffVendorDistribution --baseline=<earlier vendor-sdk zip>` (or `vendor.diff.baseline`) lists jars added, removed and changed, new and dropped dependencies, Java version changes, and the public classes, methods and fields that are gone, in `build/reports/vendor-diff/diff.txt` and `diff.json`.
@@ -94,29 +104,9 @@ The plugins check a vendor delivery before your customer runs it, and hand you w
 
 ## Checking the vendor jars against Maven Central
 
-The plugin works out the coordinates and dependencies of the vendor jars itself. `verifyVendorAgainstMaven` checks that work against a Maven repository:
+Packaging (including slim ZIPs) and `vendorReport` now run `verifyVendorAgainstMaven` automatically. This can send public coordinates to Maven Central. Review the [repository and privacy settings](maven-verification.md) before upgrading. Compare the original vendor files, then use the [dependency submission recipes](dependabot.md) to review known advisories separately.
 
-```bash
-./gradlew verifyVendorAgainstMaven
-```
-
-It looks up only jars that can be public: those whose rule marks them `open-source` or `vendor-public`, and jars without a rule that carry their own Maven metadata. Jars marked `vendor-private`, and jars that have no real coordinates (the default group), are skipped and never sent anywhere. For each looked-up jar it compares `<group>:<name>:<version>` and the jar's hash with the published one:
-
-* `match`: the vendor ships the published jar. Its published `pom.xml` is then compared with the dependencies the plugin found: a published dependency that the graph does not reach is a finding (add it with `vendor.dependencies.add`); dependencies found in the code but missing from the published `pom.xml` are listed for information.
-* `differs`: the vendor ships a changed copy (patched, repackaged or rebuilt). A warning names the jar.
-* `not found`: the coordinates are wrong, or the jar is not public after all. Fix the rule, or mark the jar `vendor-private`.
-
-The summary is printed, and the full report is written to `build/reports/vendor-maven-check/report.txt` and `report.json`:
-
-```
-Vendor Maven check against https://repo.maven.apache.org/maven2: 15 jar(s) checked: 14 match, 1 differ, 0 not found, 0 error(s); 3 skipped (vendor-private, or not known to be public); 0 published dependency(ies) the graph does not reach. Report: .../build/reports/vendor-maven-check/report.txt
-```
-
-* `vendor.mavenCheck.url` sets another repository (a Nexus or Artifactory mirror, or a `file:` folder); Maven Central is the default.
-* Behind a company proxy, set Gradle's usual `systemProp.https.proxyHost`/`proxyPort` in `gradle.properties` and, for a proxy that inspects TLS, `vendor.http.trustCerts`; see [Behind a company proxy](distributor.md#behind-a-company-proxy).
-* `vendor.strict=true` turns the `differs`, `dependencies` and `licenses` findings into a build failure, for example in CI; `vendor.checks.off=maven` keeps them warnings even then.
-* With a [licence policy](#licence-policy), the licences of the published `pom.xml` are checked as well; the report lists them for every jar.
-* The task needs network access to the repository; it is never part of `packageVendorDistribution`.
+Run `./gradlew verifyVendorAgainstMaven` for the text and JSON reports alone. For matching artifacts the task also reads available published POMs. With `vendor.strict=true`, missing published dependency paths and denied published licences can still fail independently of the byte comparison. See [licence policy](#licence-policy).
 
 ## Signed distributions
 
@@ -153,3 +143,20 @@ vendor.licenses.deny=GPL-*, AGPL-*
 * A jar that fails stops `resolveVendorModules` with the list of jars and licences. Jars marked `vendor-private` are not checked.
 * Jars that declare no licence are a warning; `vendor.strict=true` makes them an error and `vendor.checks.off=licenses` turns the warning off. Many jars name their licence only in the `pom.xml` published to Maven Central: `verifyVendorAgainstMaven` reads it there, checks it against the same policy, and fails under `vendor.strict` too.
 * The SBOM carries the SPDX id where one is known.
+
+## Review an SDK upgrade
+
+Keep the previous full distribution ZIP. Point the distributor at the new delivery. Place your compiled extension JARs in `extensions/` and run the following from the distributor project.
+
+```sh
+./gradlew diffVendorDistribution --baseline=previous.zip
+./gradlew checkVendorCompatibility --baseline=previous.zip -Pvendor.extensions=extensions
+```
+
+Open `build/reports/vendor-diff/index.html` for the whole delivery or `build/reports/vendor-compatibility/index.html` for the extension review. Both directories include `diff.json` and `diff.txt`. Add `-Pvendor.failOnImpact=true` to fail on affected references after writing the reports. For patched SDKs run `./gradlew vendorPatchStatus` first and append `-Pvendor.patchReport=build/reports/vendor-patches/status.txt` to the comparison. Refresh that file after each upgrade and check it for private information before sharing.
+
+When either side has several versions, the comparison matches exact versions and reports the rest as additions and removals. Review changed licences, bundle names and compile visibility. The API inventory includes modifiers, hierarchy, generic signatures, constants and separate entries under META-INF/versions. A removed signature is a review item. It can reflect a compatible change.
+
+The extension scan compares the combined API of the entire old and new SDK. It reports direct class, method and field references to removed symbols. A symbol retained in a different bundle can mask a break. It does not simulate JVM linkage, inheritance, reflection, dynamic calls or multi-release runtime selection. Recompile and run integration tests on the target JDK before approving an upgrade.
+
+For duplicate coordinates, identical copies share one module. Equivalent repackaging ignores ZIP order, timestamps and selected manifest build fields. Different content warns with both paths, categories and hashes. Warning mode keeps the first file for all matching bundles. Strict mode stops. Ask the supplier to correct the delivery before relying on either variant.

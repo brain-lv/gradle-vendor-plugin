@@ -6,6 +6,7 @@
  */
 
 import org.gradle.plugin.compatibility.compatibility
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -41,7 +42,13 @@ spotless {
     }
 }
 group = "lv.brain"
-version = "4.1.1"
+version = Properties().apply {
+    file("gradle/version.properties").inputStream().use { load(it) }
+}.getProperty("pluginVersion").also {
+    require(it != null && it.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+(?:[-.][A-Za-z0-9.-]+)?"))) {
+        "Set pluginVersion in gradle/version.properties to a version such as 5.0.0 or 5.0.0-SNAPSHOT."
+    }
+}
 
 repositories {
     mavenCentral()
@@ -72,6 +79,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(libs.gson) { isTransitive = false }
     implementation(libs.asm)
     implementation(libs.asm.commons)
     implementation(libs.velocity) {
@@ -86,7 +94,7 @@ dependencies {
     kotlinStdlibFloor(libs.kotlin.stdlib.floor)
 }
 
-// Velocity, commons-lang3 and ASM are shaded into the plugin jar, so they never clash with other plugins.
+// Gson, Velocity, commons-lang3 and ASM are shaded into the plugin jar, so they never clash with other plugins.
 val shadedPackage = "lv.brain.gradle.shaded"
 val velocityDefaults = tasks.register<Sync>("relocateVelocityDefaults") {
     group = "build"
@@ -105,11 +113,17 @@ val velocityDefaults = tasks.register<Sync>("relocateVelocityDefaults") {
     into(layout.buildDirectory.dir("generated/velocity-defaults"))
 }
 
+// Use a distinct path to preserve shaded dependencies' original licences and notices.
+tasks.withType<Jar>().configureEach {
+    from("LICENSE") { into("META-INF/gradle-vendor-plugin") }
+}
+
 tasks.jar {
     archiveClassifier.set("plain")
 }
 
 tasks.shadowJar {
+    relocate("com.google.gson", "$shadedPackage.gson")
     archiveClassifier.set("")
     relocate("org.apache.velocity", "$shadedPackage.velocity")
     relocate("org.apache.commons.lang3", "$shadedPackage.commons.lang3")
@@ -221,7 +235,12 @@ tasks.register<Test>("benchmark") {
 
 // Integration tests on the oldest supported Gradle (README: "Gradle 8.11 or newer") and the latest Gradle 8 and 9;
 // options are described in docs/development.md.
-val integrationGradleVersions = mapOf("Min" to "8.11.1", "8" to "8.14.6", "9" to "9.9.2")
+val integrationGradleVersions = mapOf("Min" to "8.11.1", "8" to "8.14.9", "9" to "9.9.4")
+
+val integrationJvm = providers.gradleProperty("integrationJava").getOrElse("17").toInt()
+val integrationLauncher = javaToolchains.launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(integrationJvm))
+}
 
 val integrationTestTasks = integrationGradleVersions.map { (major, defaultVersion) ->
     tasks.register<Test>("integrationTestGradle$major") {
@@ -231,6 +250,7 @@ val integrationTestTasks = integrationGradleVersions.map { (major, defaultVersio
         testClassesDirs = sourceSets["test"].output.classesDirs
         classpath = sourceSets["test"].runtimeClasspath
         useJUnitPlatform { includeTags("gradle-matrix", "gradle-matrix-only") }
+        javaLauncher.set(integrationLauncher)
         systemProperty("vendor.it.gradleVersion", providers.gradleProperty("integrationGradle$major").getOrElse(defaultVersion))
         providers.gradleProperty("integrationGradleHome$major").orNull?.let { systemProperty("vendor.it.gradleHome", it) }
         systemProperty("vendor.it.warningMode", providers.gradleProperty("integrationWarningMode").getOrElse("fail"))
@@ -260,7 +280,7 @@ gradlePlugin {
         create("vendorDistributor") {
             id = "lv.brain.vendor-distributor"
             displayName = "Vendor SDK Distributor: turn a folder of JARs into a versioned repository"
-            description = "For vendor SDKs delivered as a flat folder of JARs without Maven coordinates. Identifies " +
+            description = "Turn local JARs with no POM into a Gradle vendor SDK with transitive dependencies. Identifies " +
                 "every JAR, works out the dependencies between them from poms and bytecode, groups them into bundles " +
                 "and packages one versioned ZIP with a ready-made repository. Checks the delivery before it ships: " +
                 "missing classes, licences, Maven Central hashes, Java versions and module path problems, with an " +
@@ -377,3 +397,42 @@ tasks.withType<Sign>().configureEach {
     val publishing = isPublishingToPortal // a local copy, so the lambda does not keep the script object
     onlyIf("signing is needed only when publishing to the Plugin Portal") { publishing }
 }
+
+apply(from = "gradle/tools.gradle")
+
+// A Java 17 entry point with the same recognition classes used by the distributor.
+val recognizerJar = tasks.register<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("recognizerJar") {
+    group = "build"
+    description = "Build the standalone JAR coordinate recognizer with optional repository searches."
+    archiveFileName.set("artifact-recognizer.jar")
+    relocate("com.google.gson", "lv.brain.artifact.shaded.gson")
+    from(zipTree(project.configurations.runtimeClasspath.get().single { it.name.startsWith("gson-") })) {
+        include("com/google/gson/**")
+    }
+    manifest.attributes("Main-Class" to "lv.brain.artifact.ArtifactRecognizer", "Implementation-Version" to project.version)
+    from(sourceSets.main.get().output) {
+        include("lv/brain/artifact/**", "lv/brain/gradle/core/GroupRule*.class", "lv/brain/gradle/core/LicensePolicy*.class")
+        for (type in listOf("RecognitionEngine", "PomModel", "JarCoordinates", "JarFacts", "FoundIdentity",
+            "JarSearch", "MavenCentralSearch", "ArtifactorySearch", "SearchTransport", "RepositoryLookup")) {
+            include("lv/brain/gradle/distributor/$type*.class")
+        }
+    }
+    from(zipTree(kotlinStdlibFloor.singleFile)) {
+        exclude("META-INF/MANIFEST.MF", "META-INF/versions/**", "module-info.class")
+    }
+    from("LICENSE") { into("META-INF") }
+    from("src/recognizer/licenses") { into("META-INF/licenses") }
+}
+
+tasks.assemble { dependsOn(recognizerJar) }
+
+val recognizerTest = tasks.register<JavaExec>("recognizerTest") {
+    group = "verification"
+    description = "Run a Java 17 client against the standalone recognizer JAR alone."
+    classpath = files(recognizerJar)
+    mainClass.set("src/recognizerTest/java/RecognizerCheck.java")
+    enableAssertions = true
+    args(layout.buildDirectory.dir("recognizer-test").get().asFile.absolutePath)
+}
+
+tasks.check { dependsOn(recognizerTest) }

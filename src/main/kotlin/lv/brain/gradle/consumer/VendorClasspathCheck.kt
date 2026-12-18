@@ -176,7 +176,9 @@ internal object VendorClashDetector {
         appendLine("The vendor jars of these libraries are what the vendor software was built and tested with. Use the vendor")
         appendLine("version in the project, or remove the library from the project and take it from the vendor bundle.")
         appendLine("If both versions are really meant to differ, list the library in vendor.clashIgnore")
-        append("(for example vendor.clashIgnore=org.lite:*), or turn the check off with vendor.clashCheck=false.")
+        appendLine("(for example vendor.clashIgnore=org.lite:*), or turn the check off with vendor.clashCheck=false.")
+        appendLine("To avoid loading an incompatible version, align the versions and run ./gradlew verifyVendorClasspath.")
+        append("https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#version-clash")
     }
 
     fun collect(root: ResolvedComponentResult, graph: String, vendorCoordinates: Set<String>): List<DependencyRequest> {
@@ -202,13 +204,16 @@ internal object VendorClashDetector {
                 val requested = constraint.requiredVersion.ifEmpty { constraint.strictVersion }
                     .ifEmpty { constraint.preferredVersion }
                 if (requested.isEmpty()) continue
+                val aligned = !fromVendor && dependency.selected.selectionReason.descriptions.any {
+                    it.description.startsWith(VendorAlignment.REASON)
+                }
                 requests += DependencyRequest(
                     requester = if (id is ProjectComponentIdentifier) "project '${id.projectPath}'" else id.displayName,
                     fromVendor = fromVendor,
                     fromProject = fromProject,
                     group = selector.group,
                     module = selector.module,
-                    requested = requested,
+                    requested = if (aligned) dependency.selected.moduleVersion?.version ?: requested else requested,
                     selected = dependency.selected.moduleVersion?.version,
                     graph = graph
                 )

@@ -31,7 +31,9 @@ internal data class JarMetadata(
     val licenses: List<String> = emptyList(),
     val moduleName: String? = null,
     val moduleKind: String = "none",
-    val origin: String = ORIGIN_UNKNOWN
+    val mavenExcluded: Boolean = false,
+    val origin: String = ORIGIN_UNKNOWN,
+    val duplicateNotes: List<String> = emptyList()
 ) {
     val isOpenSource: Boolean
         get() = origin == GroupRule.OPEN_SOURCE ||
@@ -45,33 +47,46 @@ internal object VendorInventory {
         defaultVersion: String,
         groupRules: List<GroupRule>,
         logger: Logger,
-        identities: Map<String, FoundIdentity> = emptyMap()
+        identities: Map<String, FoundIdentity> = emptyMap(),
+        exclusions: RecognitionEngine.MavenExclusions = RecognitionEngine.MavenExclusions(""), strictDuplicates: Boolean = false
     ): List<JarMetadata> {
-        class Candidate(val jar: SelectedJar, val facts: JarFacts, val coords: JarCoordinates, val identity: String)
+        class Candidate(val jar: SelectedJar, val facts: JarFacts, val coords: JarCoordinates, val identity: String, val rule: GroupRule?)
 
         val identified = selection.jars.parallelStream().map { jar ->
             val facts = VendorJarScanner.readFacts(jar.file)
-            val found = if (identities.isEmpty()) null else identities[JarIdentities.sha1(jar.file)]
+            val rule = VendorJarScanner.matchingRule(jar.file, groupRules, facts.definedClasses)?.first
+            val locallyNamed = rule != null || facts.pomProperties != null || facts.pomXmls.size == 1
+            val found = if (identities.isEmpty() || locallyNamed || exclusions.blocksSearch(jar.file, facts)) null
+                else identities[JarIdentities.sha1(jar.file)]
             val (coords, identity) = VendorJarScanner.identify(jar.file, facts, jar.category, defaultGroup, defaultVersion, groupRules, found)
-            Candidate(jar, facts, coords, identity)
+            Candidate(jar, facts, coords, identity, rule)
         }.toList()
         val byModule = identified.groupBy { "${it.coords.group}:${it.coords.name}:${it.coords.version}" }
 
+        val notes = mutableMapOf<String, MutableList<String>>()
         for ((gav, duplicates) in byModule) {
             if (duplicates.size < 2) continue
             val first = duplicates.first()
-            val different = duplicates.drop(1).filterNot { VendorJarScanner.sameContent(first.jar.file, it.jar.file) }
-            if (different.isNotEmpty()) {
-                logger.warn(
-                    "Vendor: $gav is found as different files, only ${first.jar.relativePath} is used " +
-                        "(ignored: ${different.joinToString { it.jar.relativePath }}). " +
-                        "Give them distinct identities with a vendor.rule.<n> or fix their names/manifests."
-                )
+            for (other in duplicates.drop(1)) {
+                if (VendorJarScanner.sameContent(first.jar.file, other.jar.file)) continue
+                if (MavenArtifactComparison.equivalent(first.jar.file, other.jar.file)) {
+                    notes.getOrPut(gav) { mutableListOf() }.add("Equivalent repackaging: ${other.jar.relativePath}")
+                    logger.info("Vendor: equivalent repackaging of {} in {}", gav, other.jar.relativePath)
+                    continue
+                }
+                fun describe(item: Candidate) = item.jar.relativePath + " (" + item.jar.category + ", SHA-256 " +
+                    lv.brain.gradle.core.ZipExtractor.sha256(item.jar.file) + ")"
+                val conflict = "Vendor: $gav is found as different files. Using " + describe(first) +
+                    " for all categories, ignoring " + describe(other) +
+                    ". This may substitute different code. Correct the delivery or assign distinct identities with vendor.rule.<n>."
+                if (strictDuplicates) throw org.gradle.api.GradleException(conflict)
+                notes.getOrPut(gav) { mutableListOf() }.add(conflict)
+                logger.warn(conflict)
             }
         }
 
         val usedModuleIds = mutableSetOf<String>()
-        return byModule.values.map { duplicates ->
+        return byModule.map { (gav, duplicates) ->
             val first = duplicates.first()
             var candidateId = first.coords.name
             var suffix = 2
@@ -93,17 +108,23 @@ internal object VendorInventory {
                 pom = first.facts.singlePom,
                 pluginIds = first.facts.pluginIds,
                 identity = first.identity,
+                duplicateNotes = notes[gav].orEmpty(),
                 contentKey = first.facts.contentKey,
-                licenses = PomModel.licenses(first.facts),
+                licenses = first.facts.licenses.ifEmpty { listOfNotNull(first.rule?.license) },
                 moduleName = first.facts.explicitModuleName ?: first.facts.automaticModuleName,
                 moduleKind = when {
                     first.facts.explicitModuleName != null -> "explicit"
                     first.facts.automaticModuleName != null -> "automatic"
                     else -> "none"
                 },
-                origin = if (first.identity == VendorJarScanner.IDENTITY_RULE) {
-                    VendorJarScanner.matchingRule(first.jar.file, groupRules, first.facts.definedClasses)?.first?.origin ?: ORIGIN_UNKNOWN
-                } else ORIGIN_UNKNOWN
+                mavenExcluded = duplicates.any {
+                    exclusions.matches(it.jar.file, it.coords) || exclusions.excludesLicense(it.facts, it.rule)
+                },
+                origin = when {
+                    duplicates.any { it.rule?.origin == GroupRule.VENDOR_PRIVATE } -> GroupRule.VENDOR_PRIVATE
+                    first.identity == VendorJarScanner.IDENTITY_RULE -> first.rule?.origin ?: ORIGIN_UNKNOWN
+                    else -> ORIGIN_UNKNOWN
+                }
             )
         }
     }

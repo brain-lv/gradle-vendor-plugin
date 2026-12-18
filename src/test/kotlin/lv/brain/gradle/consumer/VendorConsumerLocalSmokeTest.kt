@@ -90,13 +90,54 @@ class VendorConsumerLocalSmokeTest {
 
     @Test
     fun `consumer resolves the bundle from a local vendor zip`() {
+        // Both jars belong to the same bundle. The client sorts first but only the server needs it.
+        val client = File(sdkDir, "vendor/client/lib/demo-client-1.0.0.jar")
+        val shared = File(sdkDir, "vendor/server/lib/${client.name}")
+        java.nio.file.Files.move(client.toPath(), shared.toPath())
+        File(sdkDir, "vendor.properties").writeText("vendor.version=2026.1.0\nvendor.slimJars=true\nvendor.category.server=server/lib/**\n")
         gradle(sdkDir, "packageVendorDistribution")
         File(appDir, "vendor.local.properties").writeText(
             "vendor.localZip=../sdk/build/distributions/vendor-sdk-2026.1.0.zip\nvendor.cacheMode=project\n"
         )
 
+        File(appDir, "build.gradle").appendText(
+            """
+
+            tasks.named('printClasspaths') {
+                doLast {
+                    [configurations.compileClasspath, configurations.runtimeClasspath].each { cp ->
+                        def bundle = cp.incoming.resolutionResult.root.dependencies.first().selected
+                        assert bundle.dependencies.collect { it.selected.moduleVersion.name } == ['demo-server']
+                        def server = bundle.dependencies.first().selected
+                        assert server.dependencies.collect { it.selected.moduleVersion.name } == ['demo-client']
+                    }
+                }
+            }
+            """.trimIndent()
+        )
         assertConsumerWorks()
         assertTrue(File(appDir, ".vendor/2026.1.0/ivy").isDirectory, "zip should be unpacked below .vendor/2026.1.0")
+    }
+
+    @Test
+    fun sharedCacheRetainsBothDeliveriesAtOneVersion() {
+        File(appDir, "vendor.local.properties").writeText("vendor.localZip=../sdk/build/distributions/vendor-sdk-2026.1.0.zip\n")
+        File(appDir, "build.gradle").appendText("\n" + """
+            tasks.register('location') {
+                doLast { println 'LOCATION=' + configurations.runtimeClasspath.files.find { it.name.startsWith('demo-client') }.absolutePath }
+            }
+        """.trimIndent())
+        fun location(): File {
+            gradle(sdkDir, "packageVendorDistribution", "--offline")
+            return File(gradle(appDir, "location", "--offline").lineSequence().first { it.startsWith("LOCATION=") }.removePrefix("LOCATION="))
+        }
+        val original = location()
+        val bytes = original.readBytes()
+        writeJar(File(sdkDir, "vendor/client/lib/demo-client-1.0.0.jar"), "com/demo/client/Api" to clazz("com/demo/client/Api"),
+            "com/demo/client/Extra" to clazz("com/demo/client/Extra"))
+        val replacement = location()
+        assertTrue(original != replacement && original.readBytes().contentEquals(bytes))
+        assertTrue(!replacement.readBytes().contentEquals(bytes))
     }
 
     @Test

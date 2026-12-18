@@ -33,6 +33,32 @@ class DeliveryChecksTest {
     private fun cls(name: String, bodyUses: String? = null, classVersion: Int = Opcodes.V17) =
         "$name.class" to SyntheticJars.clazz(name, bodyUses = bodyUses, classVersion = classVersion)
 
+    @Test
+    fun classifierIsSeparateFromVersion() {
+        jar("module-1.0-sources.jar", "Readme" to byteArrayOf())
+        val result = lv.brain.artifact.ArtifactRecognizer.inspect(File(vendorDir, "module-1.0-sources.jar"))
+        assertEquals("sources", result.classifier)
+        assertEquals("1.0", result.coordinates.version)
+    }
+
+    @Test
+    fun catalogueRequiresPackageEvidence() {
+        jar("lucene-core-9.10.0.jar", cls("org/apache/lucene/index/Reader"))
+        jar("spring-security-config-6.3.1.jar", cls("private/Unrelated"))
+        val graph = resolve()
+        assertEquals("org.apache.lucene", module(graph, "lucene-core")["groupId"])
+        assertEquals("catalogue", module(graph, "lucene-core")["identity"])
+        assertTrue(module(graph, "spring-security-config")["groupId"] != "org.springframework.security")
+    }
+
+    @Test
+    fun strictDuplicatesNameBothFiles() {
+        jar("a/lib-1.0.jar", cls("a/A"))
+        jar("b/lib-1.0.jar", cls("b/B"))
+        val error = assertThrows(GradleException::class.java) { resolve(strictDuplicates = true) }
+        assertTrue(listOf("a/lib", "b/lib", "SHA-256").all { it in error.message.orEmpty() })
+    }
+
     private fun graphFile() = File(tempDir, "build/module-dependencies.json")
 
     @Suppress("UNCHECKED_CAST")
@@ -45,6 +71,7 @@ class DeliveryChecksTest {
         deny: List<String> = emptyList(),
         jvmVersion: String = "main",
         jvmVersions: Map<String, String> = emptyMap(),
+        strictDuplicates: Boolean = false,
         ignore: List<String> = emptyList()
     ): Map<String, Any?> {
         val project = ProjectBuilder.builder().withProjectDir(tempDir).build()
@@ -59,6 +86,7 @@ class DeliveryChecksTest {
             this.licenseDeny.set(deny)
             this.jvmVersion.set(jvmVersion)
             this.jvmVersionOverrides.set(jvmVersions)
+            this.strictDuplicates.set(strictDuplicates)
             this.ignoreClasses.set(ignore)
         }.get()
         task.resolveDependencies()
@@ -70,6 +98,19 @@ class DeliveryChecksTest {
         (json["modules"] as List<Map<String, Any?>>).single { it["moduleId"] == id }
 
     @Test
+    fun `report attributes missing classes in the same package to the right jar`() {
+        jar("first-1.0.jar", cls("a/A", bodyUses = "missing/One"), cls("a/B", bodyUses = "missing/Two"))
+        jar("second-1.0.jar", cls("b/B", bodyUses = "missing/Other"))
+        val html = VendorReport.render(resolve(), "1", "demo")
+        val first = html.substringAfter("id=\"m-first\"").substringBefore("</details>")
+        val second = html.substringAfter("id=\"m-second\"").substringBefore("</details>")
+        assertTrue("2 missing classes" in first && "<code>missing.One</code>" in first && "<code>missing.Two</code>" in first, first)
+        assertTrue("1 missing class" in second && "<code>missing.Other</code>" in second, second)
+        assertTrue("missing.Other" !in first && "missing.One" !in second)
+        assertTrue("missing classes" !in VendorReport.render(resolve(missing = "off"), "1", "demo"))
+    }
+
+    @Test
     fun `classes that are in no vendor jar and not in the JDK are reported, and fail on request`() {
         jar("a-1.0.jar", cls("a/A", bodyUses = "org/slf4j/Logger"), cls("a/B", bodyUses = "javax/swing/JFrame"), cls("a/C", bodyUses = "b/B"))
         jar("b-1.0.jar", cls("b/B", bodyUses = "org/optional/Thing"))
@@ -78,8 +119,8 @@ class DeliveryChecksTest {
 
         assertEquals(
             listOf(
-                mapOf("package" to "org.optional", "classCount" to 1, "classes" to listOf("org.optional.Thing"), "usedBy" to listOf("b"), "openSourceOnly" to false),
-                mapOf("package" to "org.slf4j", "classCount" to 1, "classes" to listOf("org.slf4j.Logger"), "usedBy" to listOf("a"), "openSourceOnly" to false)
+                mapOf("package" to "org.optional", "classCount" to 1, "classes" to listOf("org.optional.Thing"), "usedBy" to listOf("b"), "classesByModule" to mapOf("b" to listOf("org.optional.Thing")), "openSourceOnly" to false),
+                mapOf("package" to "org.slf4j", "classCount" to 1, "classes" to listOf("org.slf4j.Logger"), "usedBy" to listOf("a"), "classesByModule" to mapOf("a" to listOf("org.slf4j.Logger")), "openSourceOnly" to false)
             ),
             json["missingClasses"]
         )
@@ -262,6 +303,7 @@ class DeliveryChecksTest {
         jar("plain-1.0.jar", cls("p/P"))
 
         val failure = assertThrows(GradleException::class.java) { resolve(deny = listOf("GPL-*")) }
+        assertTrue("./gradlew resolveVendorModules" in failure.message.orEmpty() && "#licence-denied" in failure.message.orEmpty())
         assertTrue("lic-1.0.jar (org.l:lic:1.0): GNU General Public License v3.0 [GPL-3.0]" in failure.message.orEmpty(), failure.message)
 
         @Suppress("UNCHECKED_CAST")

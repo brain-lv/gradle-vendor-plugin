@@ -39,6 +39,10 @@ object TestDefaults {
         val categories = keys.any { it.startsWith("vendor.category.") } || "vendor.category." in settings ||
             Regex("""\bcategory\s*\(""").containsMatchIn(settings) || "classifier" in settings
         if (!categories) added += "vendor.category.core=**"
+        // Never send synthetic coordinates to Central during automatic packaging checks.
+        if ("vendor.verify.repository" !in keys && "vendor.mavenCheck.url" !in keys) {
+            added += "vendor.mavenCheck.url=${File(projectDir, "fixture-repo").toURI()}"
+        }
         if (added.isNotEmpty()) props.writeText(text.trimEnd() + "\n" + added.joinToString("\n") + "\n")
         return projectDir
     }
