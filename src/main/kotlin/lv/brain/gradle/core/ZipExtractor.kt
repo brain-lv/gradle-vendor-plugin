@@ -10,7 +10,10 @@ package lv.brain.gradle.core
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.zip.ZipInputStream
 
 object ZipExtractor {
@@ -84,34 +87,55 @@ object ZipExtractor {
     }
 
     private fun replaceWithStaging(zipFile: File, extractDir: File, fingerprint: String) {
-        val stagingDir = File(extractDir.parentFile, "${extractDir.name}.staging")
-        if (stagingDir.exists()) stagingDir.deleteRecursively()
-        stagingDir.mkdirs()
+        val stagingDir = Files.createTempDirectory(extractDir.parentFile.toPath(), ".vendor-staging-")
         try {
-            unzip(zipFile, stagingDir)
-            File(stagingDir, READY_MARKER).writeText(fingerprint)
-            if (extractDir.exists()) extractDir.deleteRecursively()
-            Files.move(stagingDir.toPath(), extractDir.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            unzip(zipFile, stagingDir.toFile())
+            Files.writeString(stagingDir.resolve(READY_MARKER), fingerprint, StandardOpenOption.CREATE_NEW)
+            deleteTree(extractDir.toPath())
+            Files.move(stagingDir, extractDir.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } finally {
-            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            deleteTree(stagingDir)
+        }
+    }
+
+    private fun deleteTree(path: Path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        // Files.walk does not follow symbolic links, including links in an old cache.
+        Files.walk(path).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
         }
     }
 
     internal fun unzip(zipFile: File, targetDir: File) {
-        val root = targetDir.canonicalPath + File.separator
+        check(!Files.isSymbolicLink(targetDir.toPath())) { "Refusing a symbolic link as the extraction directory" }
+        val root = targetDir.toPath().toRealPath()
         val buffer = ByteArray(64 * 1024)
         ZipInputStream(zipFile.inputStream().buffered(128 * 1024)).use { zis ->
             generateSequence { zis.nextEntry }.forEach { entry ->
-                val outFile = File(targetDir, entry.name)
-                check(outFile.canonicalPath.startsWith(root)) {
-                    "Illegal ZIP entry outside target directory: ${entry.name}. This could overwrite unrelated files. " +
+                val name = entry.name
+                fun unsafe(): Nothing = error(
+                    "Illegal ZIP entry outside target directory: $name. This could overwrite unrelated files. " +
                         "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#unsafe-entry"
+                )
+                // Apply the same rules on Unix and Windows, including UNC, drives and alternate streams.
+                if (name.isEmpty() || name.startsWith('/') || '\\' in name || ':' in name || '\u0000' in name ||
+                    name.split('/').any { it == ".." }
+                ) unsafe()
+                val outputPath = root.resolve(name).normalize()
+                if (!outputPath.startsWith(root) || outputPath == root || outputPath == root.resolve(READY_MARKER)) unsafe()
+                val canonical = outputPath.toFile().canonicalFile.toPath()
+                if (!canonical.startsWith(root) || canonical == root) unsafe()
+                var part = root
+                for (segment in root.relativize(outputPath)) {
+                    part = part.resolve(segment)
+                    if (Files.isSymbolicLink(part)) unsafe()
                 }
                 if (entry.isDirectory) {
-                    outFile.mkdirs()
+                    Files.createDirectories(outputPath)
                 } else {
-                    outFile.parentFile.mkdirs()
-                    outFile.outputStream().use { output ->
+                    Files.createDirectories(outputPath.parent)
+                    // Never restore Unix link metadata. A link payload is inert data in a new regular file.
+                    Files.newOutputStream(outputPath, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS).use { output ->
                         while (true) {
                             val count = zis.readNBytes(buffer, 0, buffer.size)
                             if (count == 0) break

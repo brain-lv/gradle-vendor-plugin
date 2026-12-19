@@ -186,7 +186,7 @@ Stop and confirm the intended version with the distributor. A different hash cou
 
 ## Unsafe entry
 
-Reject a ZIP containing paths outside the target directory. Ask the distributor to review its inputs and rerun `./gradlew packageVendorDistribution`.
+Reject a ZIP containing absolute paths, parent traversal, Windows drive names or backslashes. Use relative paths with forward slashes. The consumer extracts into a fresh directory, checks each path and creates new regular files only. Unix link payloads stay ordinary data. A later entry cannot write through them. Keep the reserved `.vendor-ready` marker out of the archive. Ask the distributor to review its inputs and rerun `./gradlew packageVendorDistribution`.
 
 ## Bad signature
 
