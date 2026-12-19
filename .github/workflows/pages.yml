@@ -28,7 +28,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Build and check links, headings, image descriptions and metadata
-        run: ./gradlew benchmarkCheck siteBuild
+        run: bash .github/gradle-check.sh benchmarkCheck siteBuild
       - name: Confirm all four plugins and the implementation JAR are downloadable
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         timeout-minutes: 30
