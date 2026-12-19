@@ -99,6 +99,7 @@ object ZipExtractor {
 
     internal fun unzip(zipFile: File, targetDir: File) {
         val root = targetDir.canonicalPath + File.separator
+        val buffer = ByteArray(64 * 1024)
         ZipInputStream(zipFile.inputStream().buffered(128 * 1024)).use { zis ->
             generateSequence { zis.nextEntry }.forEach { entry ->
                 val outFile = File(targetDir, entry.name)
@@ -110,7 +111,13 @@ object ZipExtractor {
                     outFile.mkdirs()
                 } else {
                     outFile.parentFile.mkdirs()
-                    outFile.outputStream().buffered(64 * 1024).use { zis.copyTo(it) }
+                    outFile.outputStream().use { output ->
+                        while (true) {
+                            val count = zis.readNBytes(buffer, 0, buffer.size)
+                            if (count == 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
                 }
                 zis.closeEntry()
             }

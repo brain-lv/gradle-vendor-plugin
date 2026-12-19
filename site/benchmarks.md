@@ -14,13 +14,13 @@ The application uses half of each SDK. We measured how long Gradle took to build
 
 Times show the median [Q1–Q3] in seconds unless labelled otherwise. The brackets span the middle half of observations (IQR).
 
-Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386-64bit-Mach-O · openjdk version "21.0.7" 2025-04-15 LTS · Gradle 9.9.4
+Plugin 5.0.0 (checkout) · Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · Mac OS X 15.7.9 x86_64 · 21.0.7+6-LTS · Gradle 9.9.4
 
 ## The decision for a 200-JAR delivery
 
-**Fresh worker.** Flat files took 1.66 [1.56–2.09] s. The checkout took 5.23 [4.60–5.62] s and the published consumer took 3.07 [2.77–3.93] s. Budget for setup when a worker starts empty.
+**Fresh worker.** Flat files took 1.70 [1.60–2.02] s. The checkout took 5.58 [5.10–6.24] s and the published consumer took 3.61 [3.41–3.91] s. Budget for setup when a worker starts empty.
 
-**After a code change.** Flat files took 1.55 [1.46–1.64] s and the checkout took 1.60 [1.44–1.78] s. On unchanged builds the middle halves of the two timing distributions overlap at every size.
+**After a code change.** Flat files took 1.53 [1.48–1.65] s and the checkout took 1.77 [1.66–1.89] s. On unchanged builds the middle halves of the two timing distributions overlap at every size.
 
 **What changes for an extension author?** The compiler sees 100 libraries. All 200 still ship at runtime. A manual list achieves the same split. A bundle lets the SDK owner review the list once and share it with each application.
 
@@ -30,35 +30,35 @@ Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386
 
 | SDK | Flat files | Manual filter | Plugin bundle |
 | --- | --- | --- | --- |
-| 10 | 1.44 [1.27–1.85] | 1.38 [1.20–1.55] | 3.42 [2.92–3.79] |
-| 100 | 1.71 [1.66–2.17] | 1.73 [1.59–1.99] | 4.92 [4.46–6.68] |
-| 200 | 1.66 [1.56–2.09] | 1.66 [1.40–1.78] | 5.23 [4.60–5.62] |
+| 10 | 1.58 [1.51–1.75] | 1.58 [1.38–1.65] | 3.96 [3.56–4.24] |
+| 100 | 1.62 [1.50–1.70] | 1.51 [1.44–1.58] | 4.50 [4.30–5.08] |
+| 200 | 1.70 [1.60–2.02] | 1.61 [1.48–1.78] | 5.58 [5.10–6.24] |
 
 ### Same build, no edits
 
 | SDK | Flat files | Manual filter | Plugin bundle |
 | --- | --- | --- | --- |
-| 10 | 1.24 [1.20–1.45] | 1.23 [1.13–1.33] | 1.38 [1.34–1.52] |
-| 100 | 1.66 [1.47–1.78] | 1.64 [1.50–1.79] | 1.70 [1.53–2.01] |
-| 200 | 1.34 [1.22–1.51] | 1.37 [1.31–1.59] | 1.51 [1.36–1.72] |
+| 10 | 1.45 [1.43–1.54] | 1.48 [1.37–1.51] | 1.54 [1.40–1.61] |
+| 100 | 1.39 [1.30–1.46] | 1.40 [1.30–1.51] | 1.57 [1.43–1.66] |
+| 200 | 1.29 [1.27–1.54] | 1.37 [1.33–1.53] | 1.55 [1.51–1.85] |
 
 ### Edit one Java source file
 
 | SDK | Flat files | Manual filter | Plugin bundle |
 | --- | --- | --- | --- |
-| 10 | 1.29 [1.19–1.36] | 1.25 [1.16–1.78] | 1.29 [1.23–1.56] |
-| 100 | 1.77 [1.59–1.89] | 1.82 [1.64–2.24] | 1.84 [1.66–2.71] |
-| 200 | 1.55 [1.46–1.64] | 1.46 [1.36–1.74] | 1.60 [1.44–1.78] |
+| 10 | 1.54 [1.50–1.62] | 1.52 [1.40–1.57] | 1.52 [1.46–1.65] |
+| 100 | 1.54 [1.42–1.65] | 1.56 [1.48–1.62] | 1.66 [1.58–1.72] |
+| 200 | 1.53 [1.48–1.65] | 1.51 [1.46–1.73] | 1.77 [1.66–1.89] |
 
-## How much does loading from a checkout matter?
+## Checkout and published consumer comparison
 
-| SDK | Checkout clean | Portal 4.1.1 clean |
+| SDK | Checkout 5.0.0 clean | Portal 4.1.1 clean |
 | --- | --- | --- |
-| 10 | 3.42 [2.92–3.79] | 1.57 [1.50–1.78] |
-| 100 | 4.92 [4.46–6.68] | 2.89 [2.58–4.51] |
-| 200 | 5.23 [4.60–5.62] | 3.07 [2.77–3.93] |
+| 10 | 3.96 [3.56–4.24] | 1.82 [1.71–1.94] |
+| 100 | 4.50 [4.30–5.08] | 2.60 [2.43–2.71] |
+| 200 | 5.58 [5.10–6.24] | 3.61 [3.41–3.91] |
 
-Both consumers use the same pinned local ZIP. The published plugin is downloaded before the timed trials. The two versions also differ in code, so their difference is not a pure measurement of included-build overhead.
+Both consumers use the same pinned local ZIP. The published plugin is downloaded before the timed trials. The version and loading method both change. This comparison cannot isolate the cost of the included build or predict the speed of a published 5.0.0 consumer.
 
 ## Inside a clean bundle build
 
@@ -66,15 +66,15 @@ Separate diagnostic trials, in **milliseconds**. Each size uses five fresh middl
 
 | Phase (ms) | 10 JARs | 100 JARs | 200 JARs |
 | --- | --- | --- | --- |
-| Settings and plugin loading | 311.66 [308.12–329.85] | 439.85 [382.31–452.84] | 348.59 [342.30–411.83] |
-| SHA-256 verification | 6.37 [6.16–6.50] | 92.17 [83.24–95.41] | 124.92 [112.65–129.26] |
-| Unpack and staging | 44.18 [43.50–51.50] | 547.74 [544.20–551.34] | 727.61 [694.56–731.38] |
-| Resolve classpaths | 18.30 [18.03–21.58] | 148.20 [130.68–159.78] | 225.17 [209.28–231.77] |
-| Java compile task actions | 26.34 [22.57–30.47] | 85.20 [81.25–98.13] | 119.28 [113.31–120.38] |
-| Other work | 1422.30 [1372.00–1475.76] | 2270.61 [1980.01–2389.29] | 1972.93 [1890.94–2266.92] |
-| End to end | 1807.82 [1800.01–1879.20] | 3451.96 [3286.90–4021.91] | 3455.67 [3374.54–3833.23] |
+| Settings and plugin loading | 373.05 [362.10–374.73] | 454.73 [425.66–458.00] | 576.78 [542.01–577.74] |
+| SHA-256 verification | 5.79 [5.62–6.05] | 59.43 [57.58–60.48] | 110.66 [109.84–112.54] |
+| Unpack and staging | 48.92 [47.95–56.20] | 387.87 [361.39–400.13] | 669.24 [655.27–669.71] |
+| Resolve classpaths | 21.88 [17.44–21.99] | 123.59 [107.65–127.85] | 246.78 [241.66–263.13] |
+| Java compile task actions | 24.66 [23.11–27.39] | 51.88 [49.78–75.63] | 87.76 [83.68–104.22] |
+| Other work | 1580.52 [1408.44–1650.12] | 1812.71 [1682.72–1848.85] | 2084.56 [2022.38–2207.46] |
+| End to end | 2070.76 [1884.84–2089.05] | 2890.57 [2686.82–3020.38] | 3830.11 [3691.20–3875.36] |
 
-For the largest delivery, unpacking took 727.61 [694.56–731.38] ms and checking the checksum took 124.92 [112.65–129.26] ms. Removing verification would leave the cost of unpacking, loading Gradle and resolving the repository. Keep the pin and reuse the extracted delivery between builds.
+For the largest delivery, unpacking took 669.24 [655.27–669.71] ms and checking the checksum took 110.66 [109.84–112.54] ms. Removing verification would leave the cost of unpacking, loading Gradle and resolving the repository. Keep the pin and reuse the extracted delivery between builds.
 
 Settings includes plugin resolution, application and repository setup, excluding the two ZIP intervals. Other work includes wrapper startup, project configuration, classpath checks and task overhead. Each row is summarised independently, so the rows need not add up to the total.
 
@@ -84,9 +84,9 @@ The last two columns include a consumer build. These are separate scenarios. Do 
 
 | SDK | Package | Package again | First download + build | Switch version + build |
 | --- | --- | --- | --- | --- |
-| 10 | 2.26 [1.86–2.75] | 1.34 [1.22–1.47] | 1.68 [1.60–1.73] | 3.00 [2.71–4.32] |
-| 100 | 3.30 [3.03–3.85] | 1.68 [1.50–1.80] | 2.35 [2.27–2.47] | 5.24 [4.42–7.45] |
-| 200 | 4.04 [3.34–5.14] | 1.63 [1.28–1.74] | 3.19 [3.07–3.30] | 4.88 [4.37–5.82] |
+| 10 | 2.74 [2.48–3.32] | 1.59 [1.54–1.65] | 3.79 [3.74–3.98] | 3.86 [3.30–4.21] |
+| 100 | 3.15 [2.95–3.48] | 1.56 [1.48–1.61] | 5.90 [5.69–6.32] | 4.56 [4.39–4.80] |
+| 200 | 4.45 [3.90–5.23] | 1.61 [1.49–1.76] | 7.95 [7.77–8.46] | 6.13 [5.89–8.08] |
 
 ## Does API position matter?
 
@@ -94,15 +94,51 @@ Five clean builds per cell. Run order, cache state and background work can also 
 
 | SDK | Position | Compile / runtime | Flat | Manual | Bundle |
 | --- | --- | --- | --- | --- | --- |
-| 10 | Beginning | 5 / 10 | 1.43 [1.23–1.44] | 1.30 [1.18–1.30] | 2.84 [2.84–3.20] |
-| 10 | Middle | 5 / 10 | 1.29 [1.25–1.57] | 1.22 [1.15–1.38] | 3.42 [3.00–3.50] |
-| 10 | End | 5 / 10 | 1.84 [1.53–1.97] | 1.81 [1.70–1.83] | 4.94 [3.49–6.60] |
-| 100 | Beginning | 50 / 100 | 1.97 [1.70–2.39] | 1.89 [1.68–3.27] | 6.69 [6.66–6.91] |
-| 100 | Middle | 50 / 100 | 1.71 [1.69–1.83] | 1.73 [1.55–1.74] | 5.64 [4.45–5.64] |
-| 100 | End | 50 / 100 | 1.64 [1.64–2.38] | 1.72 [1.51–2.01] | 4.57 [4.47–4.62] |
-| 200 | Beginning | 100 / 200 | 1.83 [1.66–2.06] | 1.72 [1.66–1.83] | 5.65 [5.35–6.84] |
-| 200 | Middle | 100 / 200 | 1.57 [1.55–1.62] | 1.41 [1.40–1.66] | 5.34 [5.23–5.59] |
-| 200 | End | 100 / 200 | 1.63 [1.47–2.13] | 1.43 [1.39–2.14] | 4.42 [4.25–4.67] |
+| 10 | Beginning | 5 / 10 | 1.75 [1.55–1.75] | 1.41 [1.35–1.45] | 3.54 [3.42–3.59] |
+| 10 | Middle | 5 / 10 | 1.58 [1.51–1.61] | 1.64 [1.55–1.77] | 4.24 [4.07–4.25] |
+| 10 | End | 5 / 10 | 1.56 [1.49–1.69] | 1.60 [1.58–1.60] | 3.96 [3.71–4.04] |
+| 100 | Beginning | 50 / 100 | 1.74 [1.62–1.75] | 1.51 [1.38–1.57] | 4.19 [4.04–4.31] |
+| 100 | Middle | 50 / 100 | 1.58 [1.50–1.65] | 1.57 [1.43–1.68] | 5.17 [5.00–5.33] |
+| 100 | End | 50 / 100 | 1.52 [1.45–1.64] | 1.51 [1.50–1.52] | 4.50 [4.39–4.52] |
+| 200 | Beginning | 100 / 200 | 1.70 [1.60–1.70] | 1.52 [1.46–1.61] | 5.31 [5.13–5.50] |
+| 200 | Middle | 100 / 200 | 1.64 [1.54–1.73] | 1.49 [1.45–1.60] | 5.58 [5.06–5.60] |
+| 200 | End | 100 / 200 | 1.81 [1.75–2.22] | 1.77 [1.67–3.19] | 6.20 [5.95–9.98] |
+
+## Packaged plugin and multi-project builds
+
+Plugin 5.0.0 · Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · Mac OS X 15.7.9 x86_64 · JDK 21.0.7+6-LTS · Gradle 9.9.4
+
+Separate experiment, five trials per cell. Seconds are median [Q1–Q3]. Each application uses 100 of 200 JARs. The local binary is the shaded plugin JAR resolved from a private file repository. No Portal download is timed.
+
+### One project with a fresh extraction
+
+| Flat | Checkout | Local binary |
+| --- | --- | --- |
+| 1.47 [1.46–1.47] | 4.33 [4.32–4.40] | 2.51 [2.51–2.54] |
+
+### Twenty parallel subprojects with an already extracted SDK
+
+Each subproject has 50 Java classes. All use the same SDK. The build cache is disabled. A repeat must reuse configuration and run zero Java compile tasks. An edit must run exactly one. The IDE row resolves both classpaths with the IDE sync flag and compilation excluded. It omits editor startup, indexing and model import.
+
+| Operation | Flat | Local binary | Earlier binary (2a57212) |
+| --- | --- | --- | --- |
+| Clean project | 3.99 [3.98–4.08] | 4.86 [4.83–4.92] | 6.07 [5.97–6.17] |
+| Unchanged | 1.29 [1.28–1.31] | 1.50 [1.49–1.52] | 1.56 [1.52–1.57] |
+| One Java edit | 1.37 [1.31–1.38] | 1.43 [1.43–1.46] | 1.46 [1.45–1.46] |
+| IDE classpaths only | 1.29 [1.26–1.31] | 1.66 [1.66–1.72] | 1.67 [1.67–1.68] |
+| Runtime library API change | 1.48 [1.47–1.50] | 2.95 [2.75–2.95] | 4.51 [4.46–4.67] |
+| Compile library body change | 1.37 [1.34–1.38] | 2.93 [2.80–3.12] | 4.37 [4.36–4.74] |
+
+Another workspace reusing the SDK took 4.68 [4.67–4.71] seconds for a clean project build. This measures a second workspace with warm caches. It does not isolate time saved by sharing.
+
+### Did a dependency change trigger compilation?
+
+Java compile tasks executed per trial, out of 20. First we add a public method to an unused runtime library. Then we change a method body in a compile library. Flat files change in place. Bundle builds switch pinned SDK releases with those same changes. All three releases are pre-extracted. Switching also changes the consumer settings and can invalidate configuration.
+
+| Change | Flat | Local binary | Earlier binary (2a57212) |
+| --- | --- | --- | --- |
+| Runtime library API change | 0, 0, 0, 0, 0 | 0, 0, 0, 0, 0 | 0, 0, 0, 0, 0 |
+| Compile library body change | 0, 0, 0, 0, 0 | 0, 0, 0, 0, 0 | 0, 0, 0, 0, 0 |
 
 
 <!-- /timings -->
@@ -136,7 +172,19 @@ If the goal is to keep extensions off private implementation libraries, count wh
 - Times include the Gradle wrapper. The distributor column combines analysis, checks, the software inventory, HTML report and packaging. First downloads use a separate loopback HTTP server with a pinned SHA-256. There is no internet latency or TLS handshake. Do not subtract these separate trials to estimate transfer speed.
 - The version change switches to a second prebuilt ZIP of the same libraries. It excludes Git checkout, release preparation and the work of fixing incompatible code.
 
-These measurements were recorded before the runner moved to Gradle. The new runner uses the same workloads and size ranges with a different seeded generator for the resource bytes. [See the development guide]($repo/blob/main/docs/development.md#gradle-wrapper-tasks) for individual tasks.
+In the matched 5.0.0 comparison, the largest improvements came during clean multi-project builds and SDK changes. Flat files still finished first. Both approaches avoided Java compile tasks after the two library changes. This fixture shows no extra compilation avoidance from filtering. Use the spread of the timings when judging small differences.
+
+For the packaged binary and multi-project trials, run `./gradlew benchmarkScale benchmarkRender benchmarkCheck`. [Raw scale results]($repo/blob/main/benchmarks/scale.json) · [Reproduce the previous-commit comparison]($repo/blob/main/docs/development.md#compare-consumer-performance).
+
+## Why flat files can finish first
+
+The flat build starts with loose JARs already on disk. Gradle can pass them straight to the compiler. A fresh bundle build also loads the plugin, verifies and unpacks the SDK, and resolves module metadata. This benchmark resolves both classpaths to check their sizes. All runtime JARs still have to resolve. The Java application is small, so there is little compilation work to save by shortening its compile classpath.
+
+For everyday builds, keep the default shared SDK cache on a trusted worker, preserve Gradle's caches and run with `--configuration-cache --build-cache`. Check for configuration reuse on a second invocation. Keep checksum verification enabled. Measure an edit in your real project, then separately change a runtime-only library and check whether `compileJava` stays up to date. The current edit trial changes application code only.
+
+## Reproduce the results
+
+The Gradle runner uses the local checkout for the distributor and main consumer. The Portal consumer is a separate baseline.  [See the development guide]($repo/blob/main/docs/development.md#gradle-wrapper-tasks) for individual tasks.
 
 From the checkout root with JDK 21 and the Java 17 toolchain installed, run the following. On Windows use `$env:JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"` and `.\gradlew.bat benchmarkFull` in PowerShell.
 

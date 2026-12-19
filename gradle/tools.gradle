@@ -52,6 +52,19 @@ tasks.register('samples') {
     description = 'Run all three numbered demos and the extension boundary check.'
     dependsOn simple, boundary, patched
 }
+// Resolve the same shaded implementation as a local Maven module, without publishing.
+def scale = tool('benchmarkScale', 'Benchmarks', 'Measure parallel builds, SDK changes, sync classpaths and shared caches.')
+def binaryVersion = project.version.toString()
+def binary = tasks.register('prepareBenchmarkBinary', Sync) {
+    from tasks.named('shadowJar')
+    into layout.buildDirectory.dir("scale-repo/lv/brain/gradle-vendor-plugin/${binaryVersion}")
+}
+def baseline = providers.gradleProperty('benchmarkBaseline').orElse('')
+scale.configure {
+    systemProperty 'scale.baseline', baseline.get()
+    dependsOn checkout, binary
+    systemProperty 'scale.version', binaryVersion
+}
 def smoke = tool('benchmarkSmoke', 'Benchmarks', 'Exercise one 10-JAR trial in build/smoke.')
 def measure = tool('benchmarkBuilds', 'Benchmarks', 'Measure 10, 100 and 200 JAR builds.')
 def downloads = tool('benchmarkDownloads', 'Benchmarks', 'Measure pinned loopback transfers using benchmarkBuilds fixtures.')
@@ -73,8 +86,8 @@ downloads.configure {
     dependsOn online
     mustRunAfter measure, smoke
 }
-render.configure { mustRunAfter measure, downloads }
-verifyTables.configure { mustRunAfter render, measure, downloads }
+render.configure { mustRunAfter measure, downloads, scale }
+verifyTables.configure { mustRunAfter render, measure, downloads, scale }
 tasks.register('benchmarkFull') {
     group = 'Vendor development'
     description = 'Measure builds and downloads and refresh all published benchmark files.'
@@ -85,7 +98,7 @@ def docsVersion = project.version.toString()
 site.configure {
     systemProperty 'site.version', docsVersion
     classpath += markdown
-    mustRunAfter render
+    mustRunAfter render, scale
 }
 tool('sitePreview', 'Preview', 'Serve the checked site on http://127.0.0.1:8000/').configure { dependsOn site }
 tool('releaseNotes', 'ReleaseNotes', 'Extract release notes from PR_BODY into build/release-notes.md.').configure {

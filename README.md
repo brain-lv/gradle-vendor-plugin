@@ -52,7 +52,7 @@ Linux or macOS
 Expect `vendor.sha256=` followed by 64 hex digits and **Hello SDK**. Use the printed **Open report** link. The sample generates an SDK project inside its own build folder, then Gradle writes the report inside that project.
 
 If [javac is missing](docs/troubleshooting.md#java-is-missing), put a full JDK on PATH. If [no cached version is available](docs/troubleshooting.md#no-cached-version-available), run online once without `--offline`.
-The demo uses the local plugin source. These examples target **5.0.0**. Until all four plugins are published, use the demo or stay on the tested 4.1.1 set. [Check all four versions](docs/development.md#release-checklist) before updating.
+The demo uses the local plugin source. These examples target **5.0.0**. Use the checkout demo until all four 5.0.0 plugins are available on the Plugin Portal. [Check all four versions](docs/development.md#release-checklist) before updating.
 
 ## The first run
 
@@ -183,19 +183,23 @@ On Windows use `.\gradlew.bat samples`. [All development tasks](docs/development
 Run `./gradlew benchmarkSmoke` for a quick check. Use `./gradlew benchmarkFull`
 to replace the recorded results and regenerate the tables.
 
+For the packaged plugin and 1,000 Java classes across 20 projects, run
+`./gradlew benchmarkScale benchmarkRender benchmarkCheck`.
+[Compare packaged and checkout builds](benchmarks/results.md#packaged-plugin-and-multi-project-builds).
+
 [Methodology](site/benchmarks.md) and [runner](gradle/tools/Benchmarks.groovy). Local ZIP timings include verification.
 
 <!-- timings -->
 
 | SDK | Compile flat → bundle | Flat clean | Bundle clean | Flat repeat | Bundle repeat |
 | --- | --- | --- | --- | --- | --- |
-| 10 | 10 → 5 | 1.44 [1.27–1.85] | 3.42 [2.92–3.79] | 1.24 [1.20–1.45] | 1.38 [1.34–1.52] |
-| 100 | 100 → 50 | 1.71 [1.66–2.17] | 4.92 [4.46–6.68] | 1.66 [1.47–1.78] | 1.70 [1.53–2.01] |
-| 200 | 200 → 100 | 1.66 [1.56–2.09] | 5.23 [4.60–5.62] | 1.34 [1.22–1.51] | 1.51 [1.36–1.72] |
+| 10 | 10 → 5 | 1.58 [1.51–1.75] | 3.96 [3.56–4.24] | 1.45 [1.43–1.54] | 1.54 [1.40–1.61] |
+| 100 | 100 → 50 | 1.62 [1.50–1.70] | 4.50 [4.30–5.08] | 1.39 [1.30–1.46] | 1.57 [1.43–1.66] |
+| 200 | 200 → 100 | 1.70 [1.60–2.02] | 5.58 [5.10–6.24] | 1.29 [1.27–1.54] | 1.55 [1.51–1.85] |
 
 Times show the median [Q1–Q3] in seconds unless labelled otherwise. The brackets span the middle half of observations (IQR).
 
-Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386-64bit-Mach-O · openjdk version "21.0.7" 2025-04-15 LTS · Gradle 9.9.4
+Plugin 5.0.0 (checkout) · Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · Mac OS X 15.7.9 x86_64 · 21.0.7+6-LTS · Gradle 9.9.4
 
 Bundle times use the checkout. Clean builds include verification, unpacking and repository setup. On unchanged builds the middle halves of the two timing distributions overlap at every size. The benefit is a reviewed compile boundary shared across projects.
 

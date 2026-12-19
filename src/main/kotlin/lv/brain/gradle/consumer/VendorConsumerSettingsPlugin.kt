@@ -38,12 +38,10 @@ import javax.inject.Inject
 internal data class VendorDistributionContext(
     val config: ConsumerVendorConfig,
     val vendorHomeDir: File,
+    val index: VendorIndex?,
     val onlyModules: List<String>? = null
 ) {
     val layout: VendorLayout by lazy { VendorLayout.read(vendorHomeDir) }
-    val bundles = if (config.alignVersions || config.catalog != null) {
-        VendorCatalog.bundles(vendorHomeDir, config.version)
-    } else emptyMap()
     val repositoryName: String get() = "VendorConsumerLocalIvy_" + (config.name?.let { "${it}_" } ?: "") + config.version
 }
 
@@ -120,9 +118,12 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             config to ensureUnpacked(settings, config, root)
         }
 
-        val onlyModules = if (roots.size > 1) VendorDistributionOverlap.check(roots) else null
+        val indexes = roots.map { (config, root) ->
+            if (roots.size > 1 || config.alignVersions || config.catalog != null) VendorIndex(root, config.version) else null
+        }
+        val onlyModules = if (roots.size > 1) VendorDistributionOverlap.check(roots, indexes.requireNoNulls()) else null
         val contexts = roots.mapIndexed { index, (config, root) ->
-            VendorDistributionContext(config.copy(authToken = null), root, onlyModules?.get(index))
+            VendorDistributionContext(config.copy(authToken = null), root, indexes[index], onlyModules?.get(index))
         }
         val context = ResolvedVendorContext(contexts)
         settings.gradle.extensions.extraProperties.set(VENDOR_CONTEXT_KEY, context)
@@ -175,11 +176,11 @@ internal object VendorDistributionOverlap {
         }.toMap()
     }
 
-    fun check(roots: List<Pair<ConsumerVendorConfig, File>>): List<List<String>> {
+    fun check(roots: List<Pair<ConsumerVendorConfig, File>>, indexes: List<VendorIndex>): List<List<String>> {
         val owners = LinkedHashMap<String, MutableList<Pair<String, String?>>>()
-        val perDistribution = roots.map { (config, root) ->
+        val perDistribution = roots.mapIndexed { index, (config, root) ->
             val hashes = hashes(root)
-            val modules = VendorRepositoryLayout.modules(root)
+            val modules = indexes[index].modules
             modules.forEach { ref ->
                 val gav = "${ref.group}:${ref.artifact}:${ref.version}"
                 owners.getOrPut(gav) { ArrayList() }.add(config.displayName to hashes[gav])
@@ -344,9 +345,10 @@ open class VendorDistribution internal constructor(
     val vendorConfig: ConsumerVendorConfig,
     /** The directory of the unpacked distribution (or its `localDir`). */
     val vendorHomeDir: File,
-    private val objects: ObjectFactory
+    private val objects: ObjectFactory,
+    index: VendorIndex? = null
 ) {
-    private val modules: List<VendorModuleRef> by lazy { VendorModuleLookup.list(vendorHomeDir) }
+    private val modules: List<VendorModuleRef> by lazy { index?.modules ?: VendorModuleLookup.list(vendorHomeDir) }
 
     /** `<vendor.group>.bundle` of the distributor, read from the distribution. */
     private val bundleGroup: String by lazy {
@@ -448,7 +450,7 @@ open class VendorConsumerExtension @Inject constructor(private val objects: Obje
     private var distributions: Map<String?, VendorDistribution> = emptyMap()
 
     internal fun use(context: ResolvedVendorContext) {
-        distributions = context.distributions.associate { it.config.name to VendorDistribution(it.config, it.vendorHomeDir, objects) }
+        distributions = context.distributions.associate { it.config.name to VendorDistribution(it.config, it.vendorHomeDir, objects, it.index) }
     }
 
     private val default: VendorDistribution

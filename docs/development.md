@@ -25,6 +25,7 @@ JDK 21 when reproducing the Java 21 measurements. In PowerShell replace
 | `./gradlew samplePatched` | Apply three steps and check the simulated upgrade |
 | `./gradlew samples` | Run all the above |
 | `./gradlew benchmarkSmoke` | One 10-JAR trial, profile and transfer under `build/smoke` |
+| `./gradlew benchmarkScale benchmarkRender` | Measure 200 JARs, the local binary, 20 subprojects and SDK changes. Write `benchmarks/scale.json` and refresh the tables |
 | `./gradlew benchmarkFull` | Replace `benchmarks/results.json` and `benchmarks/download.json`, then regenerate tables |
 | `./gradlew benchmarkBuilds` | Measure the build matrix and profiles only |
 | `./gradlew benchmarkDownloads` | Repeat transfers from existing `benchmarkBuilds` fixtures |
@@ -135,9 +136,25 @@ The build version in `gradle/version.properties` supplies `$pluginVersion` in si
 
 Branch and PR previews use the checkout. On main, Pages separately checks all four Portal markers and the implementation JAR for the rendered version before deployment. Publication runs independently. The check retries up to 21 times at one-minute intervals with a 30-minute limit. A failed check leaves the previous site in place. If publication or approval takes longer, run **Actions → Pages → Run workflow** on **main** after the plugins become available. This also works for documentation-only changes without publishing plugins again.
 
+## Compare consumer performance
+
+Use JDK 21 with the Java 17 toolchain installed. Run `./gradlew benchmarkScale benchmarkRender benchmarkCheck`. The task builds the shaded consumer JAR into a local Maven layout under `build/`. No publishing credentials or global Maven installation are required. Use `--offline` when the wrapper and project dependencies are cached. Run separately from tests or other benchmarks to avoid resource contention. The regular `benchmarkFull` matrix and this scale experiment have separate JSON files.
+
+For an optional matched comparison, build a **trusted** earlier commit with the same version. The following commands reproduce the baseline used for the initial comparison on macOS or Linux. Use a fresh output directory and keep the two builds on the same JDK.
+
+```sh
+export JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2
+mkdir -p build/scale-before-2a57212
+git archive 2a57212 src/main gradle build.gradle.kts settings.gradle.kts gradle.properties LICENSE | tar -x -C build/scale-before-2a57212
+./gradlew -p build/scale-before-2a57212 shadowJar --offline --max-workers=1
+./gradlew benchmarkScale benchmarkRender benchmarkCheck -PbenchmarkBaseline=2a57212 --offline --max-workers=1
+```
+
+The runner resolves the two JARs from separate file repositories. Each trial alternates the order of the main contenders. The second workspace always runs after the first. Single-project trials clear project outputs, configuration and project-local SDK extraction. Multi-project trials keep extracted SDKs, clear project outputs and configuration at the start of each trial and disable build-cache reads throughout. The three release archives differ in SDK version and the two library edits described in the results. Times include wrapper startup. Do not compare these samples directly with the earlier three-position matrix.
+
 ## Release checklist
 
-- [ ] Choose one version for all four IDs. Reserve a major version for incompatible defaults. The tested published set is 4.1.1.
+- [ ] Choose one version for all four IDs. Reserve a major version for incompatible defaults. The target for all four plugins is **5.0.0**. Confirm `pluginVersion` in `gradle/version.properties` before release.
 - [ ] Check descriptions, tags and configuration-cache declarations in all four plugin declarations. Run the compatibility matrix, README demo and sample checks.
 - [ ] Review the release workflow and version before merging. The single publication produces the common implementation JAR and four markers that depend on it. Verify the implementation first, then [patcher](https://plugins.gradle.org/plugin/lv.brain.vendor-patcher) and [distributor](https://plugins.gradle.org/plugin/lv.brain.vendor-distributor), then [consumer-project](https://plugins.gradle.org/plugin/lv.brain.vendor-consumer-project) and [consumer](https://plugins.gradle.org/plugin/lv.brain.vendor-consumer). Hold the announcement until all four pages show the same release and keywords.
 - [ ] In a fresh checkout run `./gradlew -p samples/plugin-access-check checkPluginAccess --refresh-dependencies` after publication. Use `-PpluginVersion=...` only to test a different release. This sample has no included build. Its settings resolve all four markers and the task checks the implementation JAR.

@@ -43,7 +43,9 @@ internal object VendorAlignment {
     fun register(project: Project, context: ResolvedVendorContext, overrides: AlignmentOverrides) {
         val policy = context.config
         if (policy.alignmentMode == "off") return
-        val bundles = context.distributions.flatMap { it.bundles.entries }.associate { it.key.notation to it.value }
+        val bundles = context.distributions.mapNotNull { it.index }.flatMap { index ->
+            index.bundles.map { it.notation to (index to it) }
+        }.toMap()
         if (bundles.isEmpty()) return
         project.configurations.configureEach {
             val strategy = resolutionStrategy
@@ -55,8 +57,10 @@ internal object VendorAlignment {
                     Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) })
                 }
                 val fail = overrides.blockDowngrades || policy.downgrade == "fail"
-                val versions = versions(selected, bundles.filterKeys { it in selected }.mapValues { (_, entries) ->
-                    entries.filterNot { module -> excluded.any { it.matches("${module.group}:${module.artifact}") } }
+                val versions = versions(selected, selected.associateWith { key ->
+                    val (index, bundle) = bundles.getValue(key)
+                    val entries = index.members(bundle)
+                    if (excluded.isEmpty()) entries else entries.filterNot { module -> excluded.any { it.matches("${module.group}:${module.artifact}") } }
                 }, policy.alignmentMode == "report")
                 strategy.eachDependency {
                     val version = versions["${requested.group}:${requested.name}"]

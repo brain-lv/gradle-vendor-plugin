@@ -36,7 +36,7 @@ Each application uses half of the SDK. Both filtered builds expose the same numb
 
 Times show the median [Q1–Q3] in seconds unless labelled otherwise. The brackets span the middle half of observations (IQR).
 
-Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386-64bit-Mach-O · openjdk version "21.0.7" 2025-04-15 LTS · Gradle 9.9.4
+Plugin 5.0.0 (checkout) · Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · Mac OS X 15.7.9 x86_64 · 21.0.7+6-LTS · Gradle 9.9.4
 
 ### 10 JARs
 
@@ -44,10 +44,10 @@ Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386
 | --- | --- | --- | --- |
 | Compile JARs | 10 | 5 | 5 |
 | Runtime JARs | 10 | 10 | 10 |
-| Clean (s) | 1.44 [1.27–1.85] | 1.38 [1.20–1.55] | 3.42 [2.92–3.79] |
-| Unchanged (s) | 1.24 [1.20–1.45] | 1.23 [1.13–1.33] | 1.38 [1.34–1.52] |
-| One edit (s) | 1.29 [1.19–1.36] | 1.25 [1.16–1.78] | 1.29 [1.23–1.56] |
-| Add a version | Copy, untimed | Review list, untimed | 2.26 [1.86–2.75] s to package, 3.00 [2.71–4.32] s to switch. Review untimed. |
+| Clean (s) | 1.58 [1.51–1.75] | 1.58 [1.38–1.65] | 3.96 [3.56–4.24] |
+| Unchanged (s) | 1.45 [1.43–1.54] | 1.48 [1.37–1.51] | 1.54 [1.40–1.61] |
+| One edit (s) | 1.54 [1.50–1.62] | 1.52 [1.40–1.57] | 1.52 [1.46–1.65] |
+| Add a version | Copy, untimed | Review list, untimed | 2.74 [2.48–3.32] s to package, 3.86 [3.30–4.21] s to switch. Review untimed. |
 | Missing or duplicate classes | May surface at runtime | Check the list and test | Delivery and consumer checks can warn before release |
 
 ### 100 JARs
@@ -56,10 +56,10 @@ Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386
 | --- | --- | --- | --- |
 | Compile JARs | 100 | 50 | 50 |
 | Runtime JARs | 100 | 100 | 100 |
-| Clean (s) | 1.71 [1.66–2.17] | 1.73 [1.59–1.99] | 4.92 [4.46–6.68] |
-| Unchanged (s) | 1.66 [1.47–1.78] | 1.64 [1.50–1.79] | 1.70 [1.53–2.01] |
-| One edit (s) | 1.77 [1.59–1.89] | 1.82 [1.64–2.24] | 1.84 [1.66–2.71] |
-| Add a version | Copy, untimed | Review list, untimed | 3.30 [3.03–3.85] s to package, 5.24 [4.42–7.45] s to switch. Review untimed. |
+| Clean (s) | 1.62 [1.50–1.70] | 1.51 [1.44–1.58] | 4.50 [4.30–5.08] |
+| Unchanged (s) | 1.39 [1.30–1.46] | 1.40 [1.30–1.51] | 1.57 [1.43–1.66] |
+| One edit (s) | 1.54 [1.42–1.65] | 1.56 [1.48–1.62] | 1.66 [1.58–1.72] |
+| Add a version | Copy, untimed | Review list, untimed | 3.15 [2.95–3.48] s to package, 4.56 [4.39–4.80] s to switch. Review untimed. |
 | Missing or duplicate classes | May surface at runtime | Check the list and test | Delivery and consumer checks can warn before release |
 
 ### 200 JARs
@@ -68,10 +68,10 @@ Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz · 16.0 GiB · macOS-15.7.9-x86_64-i386
 | --- | --- | --- | --- |
 | Compile JARs | 200 | 100 | 100 |
 | Runtime JARs | 200 | 200 | 200 |
-| Clean (s) | 1.66 [1.56–2.09] | 1.66 [1.40–1.78] | 5.23 [4.60–5.62] |
-| Unchanged (s) | 1.34 [1.22–1.51] | 1.37 [1.31–1.59] | 1.51 [1.36–1.72] |
-| One edit (s) | 1.55 [1.46–1.64] | 1.46 [1.36–1.74] | 1.60 [1.44–1.78] |
-| Add a version | Copy, untimed | Review list, untimed | 4.04 [3.34–5.14] s to package, 4.88 [4.37–5.82] s to switch. Review untimed. |
+| Clean (s) | 1.70 [1.60–2.02] | 1.61 [1.48–1.78] | 5.58 [5.10–6.24] |
+| Unchanged (s) | 1.29 [1.27–1.54] | 1.37 [1.33–1.53] | 1.55 [1.51–1.85] |
+| One edit (s) | 1.53 [1.48–1.65] | 1.51 [1.46–1.73] | 1.77 [1.66–1.89] |
+| Add a version | Copy, untimed | Review list, untimed | 4.45 [3.90–5.23] s to package, 6.13 [5.89–8.08] s to switch. Review untimed. |
 | Missing or duplicate classes | May surface at runtime | Check the list and test | Delivery and consumer checks can warn before release |
 
 

@@ -263,8 +263,177 @@ vendor.url=http://127.0.0.1:${server.address.port}/${zip.name}
 }
 
 def save = { file, data -> write(dest, file, JsonOutput.prettyPrint(JsonOutput.toJson(data)) + '\n') }
+if (args[0] == 'benchmarkScale') {
+    def version = System.getProperty('scale.version')
+    def dir = new File(root, 'build/scale')
+    def sdk = new File(dir, 'sdk')
+    def api = fixture(dir, 200, 'end')
+    def binary = """pluginManagement {
+    repositories { maven { url = uri('../../scale-repo'); metadataSources { artifact() } } }
+    resolutionStrategy.eachPlugin {
+        if (requested.id.id == 'lv.brain.vendor-consumer') useModule('lv.brain:gradle-vendor-plugin:$version')
+    }
+}
+plugins { id 'lv.brain.vendor-consumer' version '$version' }
+rootProject.name = 'bench'
+"""
+    // Preserve all other bytes and coordinates while changing a single library.
+    def changes = ['2.0':0, '3.0':199]
+    def originals = [:]
+    def modified = [:]
+    def pack = { release ->
+        build(sdk, configureSdk(sdk, release))
+        ['', '.sha256'].each { suffix ->
+            def src = new File(archive(sdk, release).path + suffix)
+            Files.copy(src.toPath(), new File(dir,src.name).toPath(),StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+    pack('1.0')
+    changes.each { release, i ->
+        def name = String.format(Locale.ROOT, 'm%03d', i)
+        def file = new File(sdk, "vendor/$name-1.0.jar")
+        def pkg = i == 0 ? 'lib' : 'client'
+        def body = i == 0 ? 'return 1;} public static int added(){return 2;' : 'return client.C198.get()+1;'
+        def src = write(dir, "changed/C${i}.java", header + "package $pkg; public class C$i { public static int get() {$body} }")
+        def target = new File(dir, 'changed/classes')
+        target.mkdirs()
+        def compiler = javax.tools.ToolProvider.systemJavaCompiler
+        assert compiler.run(null, null, null, '--release','17','-cp',new File(dir,'classes').path,'-d',target.path,src.path) == 0
+        originals[file] = file.bytes
+        def replacement = new File(target,"$pkg/C${i}.class").bytes
+        def temp = new File(dir, "${name}.jar")
+        new ZipFile(file).withCloseable { old ->
+            new java.util.zip.ZipOutputStream(temp.newOutputStream()).withCloseable { out ->
+                old.entries().each { e ->
+                    def entry = new java.util.zip.ZipEntry(e.name)
+                    entry.time = e.time
+                    out.putNextEntry(entry)
+                    out.write(e.name == "$pkg/C${i}.class" ? replacement : old.getInputStream(e).bytes)
+                    out.closeEntry()
+                }
+            }
+        }
+        modified[release] = [file, temp.bytes]
+        file.bytes = temp.bytes
+        pack(release)
+    }
+    originals.each { file, bytes -> file.bytes = bytes }
+    (['1.0'] + changes.keySet()).each { release ->
+        ['', '.sha256'].each { suffix ->
+            def destFile = new File(archive(sdk, release).path + suffix)
+            Files.copy(new File(dir,destFile.name).toPath(),destFile.toPath(),StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+    def rows = []
+    def measureBuild = { app, label, tasks, count ->
+        def start = System.nanoTime()
+        def out = build(app, tasks + ['--parallel','--no-build-cache'])
+        def elapsed = (System.nanoTime() - start) / 1000000000
+        def cp = app.name.startsWith('flat') ? 200 : 100
+        assert out.readLines().count { it == "COUNTS=$cp/200" } == count
+        def compiled = out.readLines().count { it ==~ /^> Task :(p[0-9]+:)?compileJava$/ }
+        if (label == 'clean') assert compiled == count
+        if (label == 'repeat') assert out.contains('Reusing configuration cache') && compiled == 0
+        if (label == 'edit') assert compiled == 1
+        rows << [mode:app.name, workload:label, seconds:elapsed.round(3), compileTasks:compiled]
+        println rows.last()
+    }
+    def apps = ['flat','plugin','binary'].collect { mode ->
+        def app = application(dir,api,mode)
+        if (mode == 'binary') {
+            write(app,'settings.gradle',header + binary)
+            write(app,'vendor.properties','')
+        }
+        if (mode != 'flat') pin(app,sdk)
+        app
+    }
+    def baseline = System.getProperty('scale.baseline')
+    def modes = ['flatLarge','binaryLarge','sharedLarge']
+    if (baseline) {
+        assert baseline ==~ /[0-9a-f]{7,40}/ : 'Use a commit hash for benchmarkBaseline'
+        def jarName = "gradle-vendor-plugin-${version}.jar"
+        def previous = new File(root,"build/scale-before-$baseline/build/libs/$jarName")
+        def destJar = new File(root,"build/baseline-repo/lv/brain/gradle-vendor-plugin/$version/$jarName")
+        destJar.parentFile.mkdirs()
+        Files.copy(previous.toPath(),destJar.toPath(),StandardCopyOption.REPLACE_EXISTING)
+        modes << 'previousLarge'
+    }
+    def large = modes.collect { mode ->
+        def app = new File(dir,mode)
+        def flat = mode == 'flatLarge'
+        def projects = (0..<20).collect { "p$it".toString() }
+        def settings = mode == 'previousLarge' ? binary.replace('scale-repo','baseline-repo') : binary
+        write(app,'settings.gradle',header + (flat ? "rootProject.name='bench'\n" : settings) + "include(${projects.inspect()})\n")
+        write(app,'vendor.properties','')
+        def script = new File(apps[flat ? 0 : 2],'build.gradle').text.replace('../sdk/vendor','../../sdk/vendor')
+        projects.eachWithIndex { projectName, p ->
+            write(app,"$projectName/build.gradle",script)
+            50.times { j ->
+                def n = p*50+j
+                write(app,"$projectName/src/main/java/A${n}.java",header + "public class A$n { int value = client.C${100+n%100}.get(); }")
+            }
+        }
+        app
+    }
+    def select = { app, release ->
+        pin(app,sdk,release)
+        def file = new File(app,'vendor.local.properties')
+        file.text = file.text.replace('cacheMode=project','cacheMode=gradle')
+    }
+    def tasks = ['measure']
+    apps.each { build(it,tasks) }
+    // Warm both binary implementations and all SDK extractions before comparing upgrades.
+    large.each { app ->
+        if (app == large[0]) build(app,tasks)
+        else ['2.0','3.0','1.0'].each { release ->
+            select(app,release)
+            build(app,tasks)
+        }
+    }
+    trials.times { trial ->
+        (trial % 2 ? apps.reverse() : apps).each { app ->
+            reset(app)
+            measureBuild(app,'clean',tasks,1)
+        }
+        def flat = large[0]
+        def bundle = large[1]
+        def shared = large[2]
+        def order = [flat,bundle]
+        if (baseline) order << large[3]
+        if (trial % 2) order = order.reverse()
+        (order + shared).each { app ->
+            reset(app)
+            def original = new File(app,'p0/src/main/java/A0.java')
+            original.text = original.text.replace('value = 1 + ', 'value = ')
+            20.times { p -> new File(app,"p$p/build").deleteDir() }
+            if (app != flat) select(app,'1.0')
+            measureBuild(app,'clean',tasks,20)
+            if (app != shared) {
+                measureBuild(app,'repeat',tasks,20)
+                def source = new File(app,'p0/src/main/java/A0.java')
+                source.text = source.text.replace('value = ', 'value = 1 + ')
+                measureBuild(app,'edit',tasks,20)
+                measureBuild(app,'sync-classpaths',tasks + ['-Didea.sync.active=true','--no-configuration-cache','-x','compileJava'],20)
+            }
+        }
+        try {
+            modified.each { release, change ->
+                change[0].bytes = change[1]
+                order.findAll { it != flat }.each { select(it,release) }
+                def label = release == '2.0' ? 'runtime-api' : 'implementation'
+                order.each { measureBuild(it,label,tasks,20) }
+            }
+        } finally {
+            originals.each { file, bytes -> file.bytes = bytes }
+        }
+    }
+    save('scale.json',[checkoutPluginVersion:version, baseline:baseline, machine:machine(), trials:trials, rows:rows])
+    return
+}
 if (args[0] != 'benchmarkDownloads') {
-    def results = [publishedPluginVersion:portalVersion, machine:machine(), runs:[:]]
+    def version = new Properties()
+    new File(root, 'build/tools/checkout/gradle/version.properties').withInputStream { version.load(it) }
+    def results = [checkoutPluginVersion:version.getProperty('pluginVersion'), publishedPluginVersion:portalVersion, machine:machine(), runs:[:]]
     sizes.each { n ->
         results.runs[n] = positions.collectEntries { pos -> [(pos):measure(folderFor(n,pos), n, pos, trials)] }
     }

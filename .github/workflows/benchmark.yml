@@ -29,11 +29,12 @@ jobs:
       - if: github.event_name != 'workflow_dispatch'
         run: ./gradlew benchmarkSmoke
       - if: github.event_name == 'workflow_dispatch'
-        run: ./gradlew benchmarkFull
+        run: ./gradlew benchmarkScale benchmarkFull benchmarkCheck
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: timings
           path: |
             benchmarks/results.*
             benchmarks/download.json
+            benchmarks/scale.json
             build/smoke/*.json

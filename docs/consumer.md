@@ -14,6 +14,12 @@ These examples target 5.0.0. If the release is unavailable on the Plugin Portal,
 
 The consumer plugin downloads a vendor distribution, keeps one unpacked copy per version and lets every project of your build use its jars like normal dependencies. Apply it in `settings.gradle(.kts)` of the application build.
 
+## Speed up repeat builds
+
+Keep the default shared SDK cache on a trusted worker. Keep the same ZIP location and pin across projects that share a delivery. Use `vendor.cacheMode=project` when you need separate project copies. Avoid deleting Gradle's caches between builds. Run `./gradlew classes --build-cache --configuration-cache` twice, then change one source file and check which compile tasks ran. Use the packaged plugin in ordinary application builds once available.
+
+The consumer reuses the inventory read for version alignment or catalog generation in classpath checks and module lookups. Bundle traversal is deferred until a classpath requests a bundle. An explicit catalog needs all bundles. Changing SDK settings or the archive can invalidate configuration. A cache hit still requires the configured verification checks. Compare [measurements and limitations](../benchmarks/results.md#packaged-plugin-and-multi-project-builds) before sizing CI workers.
+
 ## Setup
 
 ### Step 1: Configure `vendor.properties`

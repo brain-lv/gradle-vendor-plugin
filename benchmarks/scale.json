@@ -1,0 +1,674 @@
+{
+    "checkoutPluginVersion": "5.0.0",
+    "baseline": "2a57212",
+    "machine": {
+        "cpu": "Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz",
+        "ram_bytes": 17179869184,
+        "os": "Mac OS X 15.7.9 x86_64",
+        "java": "21.0.7+6-LTS",
+        "gradle": "9.9.4"
+    },
+    "trials": 5,
+    "rows": [
+        {
+            "mode": "flat",
+            "workload": "clean",
+            "seconds": 1.461,
+            "compileTasks": 1
+        },
+        {
+            "mode": "plugin",
+            "workload": "clean",
+            "seconds": 4.324,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binary",
+            "workload": "clean",
+            "seconds": 2.600,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "clean",
+            "seconds": 4.265,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "repeat",
+            "seconds": 1.293,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "edit",
+            "seconds": 1.388,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.309,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "clean",
+            "seconds": 4.915,
+            "compileTasks": 20
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "repeat",
+            "seconds": 1.524,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "edit",
+            "seconds": 1.434,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.735,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "clean",
+            "seconds": 5.921,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "repeat",
+            "seconds": 1.562,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "edit",
+            "seconds": 1.425,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.672,
+            "compileTasks": 0
+        },
+        {
+            "mode": "sharedLarge",
+            "workload": "clean",
+            "seconds": 4.670,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "runtime-api",
+            "seconds": 1.470,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "runtime-api",
+            "seconds": 2.950,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "runtime-api",
+            "seconds": 4.514,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "implementation",
+            "seconds": 1.373,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "implementation",
+            "seconds": 2.934,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "implementation",
+            "seconds": 4.326,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binary",
+            "workload": "clean",
+            "seconds": 2.398,
+            "compileTasks": 1
+        },
+        {
+            "mode": "plugin",
+            "workload": "clean",
+            "seconds": 4.436,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flat",
+            "workload": "clean",
+            "seconds": 1.471,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "clean",
+            "seconds": 6.172,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "repeat",
+            "seconds": 1.628,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "edit",
+            "seconds": 1.446,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.675,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "clean",
+            "seconds": 4.770,
+            "compileTasks": 20
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "repeat",
+            "seconds": 1.500,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "edit",
+            "seconds": 1.463,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.660,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "clean",
+            "seconds": 4.077,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "repeat",
+            "seconds": 1.318,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "edit",
+            "seconds": 1.295,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.293,
+            "compileTasks": 0
+        },
+        {
+            "mode": "sharedLarge",
+            "workload": "clean",
+            "seconds": 4.681,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "runtime-api",
+            "seconds": 4.675,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "runtime-api",
+            "seconds": 2.755,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "runtime-api",
+            "seconds": 1.482,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "implementation",
+            "seconds": 4.752,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "implementation",
+            "seconds": 2.799,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "implementation",
+            "seconds": 1.385,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flat",
+            "workload": "clean",
+            "seconds": 1.436,
+            "compileTasks": 1
+        },
+        {
+            "mode": "plugin",
+            "workload": "clean",
+            "seconds": 4.334,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binary",
+            "workload": "clean",
+            "seconds": 2.545,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "clean",
+            "seconds": 3.977,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "repeat",
+            "seconds": 1.275,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "edit",
+            "seconds": 1.366,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.226,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "clean",
+            "seconds": 5.000,
+            "compileTasks": 20
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "repeat",
+            "seconds": 1.469,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "edit",
+            "seconds": 1.429,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.660,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "clean",
+            "seconds": 6.070,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "repeat",
+            "seconds": 1.442,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "edit",
+            "seconds": 1.461,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.674,
+            "compileTasks": 0
+        },
+        {
+            "mode": "sharedLarge",
+            "workload": "clean",
+            "seconds": 4.607,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "runtime-api",
+            "seconds": 1.542,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "runtime-api",
+            "seconds": 2.954,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "runtime-api",
+            "seconds": 4.460,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "implementation",
+            "seconds": 1.263,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "implementation",
+            "seconds": 3.117,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "implementation",
+            "seconds": 4.366,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binary",
+            "workload": "clean",
+            "seconds": 2.512,
+            "compileTasks": 1
+        },
+        {
+            "mode": "plugin",
+            "workload": "clean",
+            "seconds": 4.403,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flat",
+            "workload": "clean",
+            "seconds": 1.513,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "clean",
+            "seconds": 6.172,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "repeat",
+            "seconds": 1.568,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "edit",
+            "seconds": 1.482,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.641,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "clean",
+            "seconds": 4.855,
+            "compileTasks": 20
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "repeat",
+            "seconds": 1.521,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "edit",
+            "seconds": 1.494,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.615,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "clean",
+            "seconds": 3.994,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "repeat",
+            "seconds": 1.283,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "edit",
+            "seconds": 1.307,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.361,
+            "compileTasks": 0
+        },
+        {
+            "mode": "sharedLarge",
+            "workload": "clean",
+            "seconds": 4.732,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "runtime-api",
+            "seconds": 4.884,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "runtime-api",
+            "seconds": 2.754,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "runtime-api",
+            "seconds": 1.456,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "implementation",
+            "seconds": 4.738,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "implementation",
+            "seconds": 2.718,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "implementation",
+            "seconds": 1.382,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flat",
+            "workload": "clean",
+            "seconds": 1.473,
+            "compileTasks": 1
+        },
+        {
+            "mode": "plugin",
+            "workload": "clean",
+            "seconds": 4.309,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binary",
+            "workload": "clean",
+            "seconds": 2.507,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "clean",
+            "seconds": 3.975,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "repeat",
+            "seconds": 1.308,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "edit",
+            "seconds": 1.376,
+            "compileTasks": 1
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.263,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "clean",
+            "seconds": 4.834,
+            "compileTasks": 20
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "repeat",
+            "seconds": 1.493,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "edit",
+            "seconds": 1.431,
+            "compileTasks": 1
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.723,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "clean",
+            "seconds": 5.966,
+            "compileTasks": 20
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "repeat",
+            "seconds": 1.519,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "edit",
+            "seconds": 1.464,
+            "compileTasks": 1
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "sync-classpaths",
+            "seconds": 1.681,
+            "compileTasks": 0
+        },
+        {
+            "mode": "sharedLarge",
+            "workload": "clean",
+            "seconds": 4.713,
+            "compileTasks": 20
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "runtime-api",
+            "seconds": 1.498,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "runtime-api",
+            "seconds": 2.990,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "runtime-api",
+            "seconds": 4.450,
+            "compileTasks": 0
+        },
+        {
+            "mode": "flatLarge",
+            "workload": "implementation",
+            "seconds": 1.337,
+            "compileTasks": 0
+        },
+        {
+            "mode": "binaryLarge",
+            "workload": "implementation",
+            "seconds": 3.152,
+            "compileTasks": 0
+        },
+        {
+            "mode": "previousLarge",
+            "workload": "implementation",
+            "seconds": 4.360,
+            "compileTasks": 0
+        }
+    ]
+}

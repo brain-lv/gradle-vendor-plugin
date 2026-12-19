@@ -271,6 +271,10 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
     @get:Input
     abstract val fileNameIdentity: ListProperty<String>
 
+    /** Snapshot from settings when the distribution was already indexed. */
+    @get:Input
+    abstract val indexedCoordinates: ListProperty<String>
+
     /** The unpacked distributions. */
     @get:Internal
     abstract val vendorRoots: ConfigurableFileCollection
@@ -280,6 +284,7 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
     abstract val okMarker: RegularFileProperty
 
     init {
+        indexedCoordinates.convention(emptyList())
         clashIgnore.convention(emptyList())
         fileNameIdentity.convention(emptyList())
         failOnClash.convention(true)
@@ -293,7 +298,8 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
      */
     @TaskAction
     fun verify() {
-        val vendor = vendorRoots.files.flatMapTo(LinkedHashSet()) { VendorRepositoryLayout.moduleCoordinates(it) }
+        val vendor = indexedCoordinates.get().takeIf { it.isNotEmpty() }?.toSet()
+            ?: vendorRoots.files.flatMapTo(LinkedHashSet()) { VendorRepositoryLayout.moduleCoordinates(it) }
         val requests = VendorClashDetector.collect(compileGraph.get(), "compile", vendor) +
             VendorClashDetector.collect(runtimeGraph.get(), "runtime", vendor)
 
@@ -373,6 +379,9 @@ internal object VendorClasspathChecks {
                         )
                     }
                     scope.set("${project.displayName} (source set '${sourceSet.name}')")
+                    if (ctx.distributions.all { it.index != null }) {
+                        indexedCoordinates.set(ctx.distributions.flatMap { requireNotNull(it.index).coordinates }.distinct())
+                    }
                     vendorRoots.from(ctx.distributions.map { it.vendorHomeDir })
                     okMarker.set(project.layout.buildDirectory.file("vendor/$taskName.ok"))
                 }

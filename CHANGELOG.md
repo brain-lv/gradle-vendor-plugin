@@ -15,6 +15,12 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 - **Verify downloaded SDKs before extraction.** Use HTTPS and set `vendor.sha256` to the distributor's trusted checksum or configure `vendor.signing.publicKey` and supply the matching signature. For isolated tests, `vendor.allowHttp=true` permits HTTP and `vendor.verify=false` permits a missing pin. Neither setting bypasses a configured checksum or signature.
 - **Dependencies follow the bundle on each classpath.** A client and server can request the same library from `libs.versions.toml` and resolve different SDK versions. If the bundle drops the library, ordinary Gradle resolution applies. Check for downgrades, especially security fixes. Conflicting bundles on one classpath fail. Set `vendor.alignVersions=false` to restore previous resolution behaviour.
 
+### Consumer performance
+
+- Reuse the Ivy inventory for alignment, module lookup, distribution overlap and classpath checks. Walk a bundle's dependencies when requested. A version catalog still enumerates all bundles.
+- Reuse a ZIP extraction buffer across entries. Verification and traversal checks remain enabled.
+- Compare packaged and checkout builds, configuration reuse and SDK changes with `./gradlew benchmarkScale benchmarkRender`.
+
 ### Diagnose and override
 
 - Run `vendorDoctor`, `vendorExplain --jar=<name>` or `vendorConfig --key=<setting>`. Explore dependency paths and callers in the offline HTML report.
@@ -43,7 +49,7 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 ### Upgrade and rollback
 
 - Use 5.0.0 for the distributor, consumer, consumer-project and patcher together. Gradle 8.11+ and Java 17+ remain required. Rebuild the SDK, verify the pin through a trusted channel and compare `./gradlew dependencies --configuration runtimeClasspath` before and after the upgrade.
-- Try the [simple, enterprise and patched samples](https://github.com/brain-lv/gradle-vendor-plugin/tree/main/samples). The [benchmarks](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/site/benchmarks.md) include a historical 4.1.1 comparison and do not measure the effect of 5.0.0 alignment.
+- Try the [simple, enterprise and patched samples](https://github.com/brain-lv/gradle-vendor-plugin/tree/main/samples). The [benchmarks](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/site/benchmarks.md) compare the 5.0.0 checkout with flat files and manual filtering. A separate Portal baseline uses the published consumer. The application has no independent version requests, so this test cannot isolate alignment overhead.
 - To roll back, restore the previous plugin versions, SDK archive, properties and trusted pin together.
 
 If this release saved you time, consider [supporting maintenance](https://github.com/brain-lv/gradle-vendor-plugin#support-this-project).
