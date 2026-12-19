@@ -8,7 +8,7 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 # Developing the plugins
 
-[← Back to the README](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md)
+Build and test the plugins, maintain the documentation snapshot and prepare a release.
 
 ## Gradle wrapper tasks
 

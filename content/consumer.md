@@ -8,9 +8,9 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 # Consumer plugin (`lv.brain.vendor-consumer`)
 
-These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md#the-first-run).
+Use versioned SDK bundles from Java applications, align third-party libraries and share verified extractions.
 
-[← Back to the README](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md)
+These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md#the-first-run).
 
 The consumer plugin downloads a vendor distribution, keeps one unpacked copy per version and lets every project of your build use its jars like normal dependencies. Apply it in `settings.gradle(.kts)` of the application build.
 

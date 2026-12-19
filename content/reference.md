@@ -8,7 +8,7 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 # Reference
 
-[← Back to the README](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md)
+Look up vendor properties, Gradle tasks, defaults and how to override them.
 
 Every property, DSL option, task and error message of the plugins.
 

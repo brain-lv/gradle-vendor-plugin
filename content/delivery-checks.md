@@ -8,7 +8,7 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 # Delivery checks
 
-[← Back to the README](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md)
+Review missing classes, licence policy, Maven comparisons and module compatibility before shipping.
 
 What the distributor checks before a vendor delivery reaches your customers, and how to review it.
 

@@ -8,9 +8,9 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 # Distributor plugin (`lv.brain.vendor-distributor`)
 
-These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md#the-first-run).
+Build a versioned SDK from local JARs, review its dependency tree and choose what extensions can compile against.
 
-[← Back to the README](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md)
+These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md#the-first-run).
 
 The distributor plugin turns a folder of vendor jars into a versioned ZIP that holds a ready-made repository. Apply it in `settings.gradle(.kts)` of the build that holds the vendor folder.
 

@@ -8,9 +8,9 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 
 # Patcher plugin (`lv.brain.vendor-patcher`)
 
-These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md#the-first-run).
+Apply numbered fixes to vendor files and see which ones a new delivery already includes.
 
-[← Back to the README](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md)
+These examples target 5.0.0. If the release is unavailable on the Plugin Portal, [try the local demo](https://github.com/brain-lv/gradle-vendor-plugin/blob/main/README.md#the-first-run).
 
 Sometimes a vendor JAR needs a fix you cannot wait for: a wrong default in a `.properties` file, a broken XML descriptor, a script with a typo, a class with a bug. Put numbered steps into `internal-patches/` and switch the patcher on in the distributor's `vendor.properties`:
 
