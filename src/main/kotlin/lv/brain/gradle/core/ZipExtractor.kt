@@ -106,30 +106,37 @@ object ZipExtractor {
         }
     }
 
+    private fun checkedEntry(root: Path, name: String): Path {
+        fun unsafe(): Nothing = error(
+            "Illegal ZIP entry outside target directory: $name. This could overwrite unrelated files. " +
+                "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#unsafe-entry"
+        )
+        // Apply the same rules on Unix and Windows, including UNC, drives and alternate streams.
+        if (name.isEmpty() || name.startsWith('/') || '\\' in name || ':' in name || '\u0000' in name ||
+            name.split('/').any { it == ".." }
+        ) unsafe()
+        val candidate = root.resolve(name).normalize()
+        if (candidate == root || candidate == root.resolve(READY_MARKER)) unsafe()
+        if (candidate.startsWith(root)) {
+            var part = root
+            for (segment in root.relativize(candidate)) {
+                part = part.resolve(segment)
+                if (Files.isSymbolicLink(part)) unsafe()
+            }
+            val canonical = candidate.toFile().canonicalFile.toPath()
+            if (canonical == root) unsafe()
+            if (canonical.startsWith(root)) return canonical
+        }
+        unsafe()
+    }
+
     internal fun unzip(zipFile: File, targetDir: File) {
         check(!Files.isSymbolicLink(targetDir.toPath())) { "Refusing a symbolic link as the extraction directory" }
         val root = targetDir.toPath().toRealPath()
         val buffer = ByteArray(64 * 1024)
         ZipInputStream(zipFile.inputStream().buffered(128 * 1024)).use { zis ->
             generateSequence { zis.nextEntry }.forEach { entry ->
-                val name = entry.name
-                fun unsafe(): Nothing = error(
-                    "Illegal ZIP entry outside target directory: $name. This could overwrite unrelated files. " +
-                        "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#unsafe-entry"
-                )
-                // Apply the same rules on Unix and Windows, including UNC, drives and alternate streams.
-                if (name.isEmpty() || name.startsWith('/') || '\\' in name || ':' in name || '\u0000' in name ||
-                    name.split('/').any { it == ".." }
-                ) unsafe()
-                val outputPath = root.resolve(name).normalize()
-                if (!outputPath.startsWith(root) || outputPath == root || outputPath == root.resolve(READY_MARKER)) unsafe()
-                val canonical = outputPath.toFile().canonicalFile.toPath()
-                if (!canonical.startsWith(root) || canonical == root) unsafe()
-                var part = root
-                for (segment in root.relativize(outputPath)) {
-                    part = part.resolve(segment)
-                    if (Files.isSymbolicLink(part)) unsafe()
-                }
+                val outputPath = checkedEntry(root, entry.name)
                 if (entry.isDirectory) {
                     Files.createDirectories(outputPath)
                 } else {
