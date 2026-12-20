@@ -105,7 +105,7 @@ plugins {
 
 Numbers must be unique (`001` twice stops the build), a gap in the numbers only warns, and files whose name does not start with a number are ignored. Gradle scripts (`.gradle`, `.gradle.kts`) are not accepted as steps: a script could change anything, so its result could neither be checked nor taken from the build cache. Folder, `.delete` and `.patch` steps cover what a script would do to the files.
 
-### Making and updating patches
+## Making and updating patches
 
 You don't have to write diffs by hand:
 
