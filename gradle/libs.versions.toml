@@ -7,13 +7,13 @@
 [versions]
 asm = "9.11.1"
 junit = "5.14.4"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 kotlin-stdlib-floor = "2.0.20"
-velocity = "2.4.1"
+velocity = "2.5"
 wiremock = "3.13.2"
 
 [libraries]
-gson = { module = "com.google.code.gson:gson", version = "2.11.0" }
+gson = { module = "com.google.code.gson:gson", version = "2.15.0" }
 asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version.ref = "asm" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
@@ -28,4 +28,4 @@ kotlin-sam-with-receiver = { id = "org.jetbrains.kotlin.plugin.sam.with.receiver
 plugin-publish = { id = "com.gradle.plugin-publish", version = "2.2.1" }
 shadow = { id = "com.gradleup.shadow", version = "9.6.1" }
 sonarqube = { id = "org.sonarqube", version = "7.6.0.18749" }
-spotless = { id = "com.diffplug.spotless", version = "8.11.0" }
+spotless = { id = "com.diffplug.spotless", version = "8.12.0" }
