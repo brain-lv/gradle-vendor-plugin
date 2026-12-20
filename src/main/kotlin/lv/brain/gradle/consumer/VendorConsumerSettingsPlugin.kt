@@ -101,12 +101,12 @@ class VendorConsumerSettingsPlugin @Inject constructor(
                 require(uri.scheme.equals("https", true) || (http && config.allowInsecureProtocol)) {
                     "Unsafe ZIP transport for $display. HTTP exposes traffic. Use HTTPS or, for isolated tests, " +
                         "set ${prefix}allowHttp=true and remove ${prefix}allowInsecureProtocol=false. " +
-                        "https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#http-transport"
+                        "https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#http-transport"
                 }
                 require(!config.verify || config.sha256 != null || config.signingPublicKey != null) {
                     "Unverified ZIP $display could inject code. Set ${prefix}sha256=<64 hex digits> or ${prefix}signing.publicKey=<public key> " +
                         "in vendor.properties, or explicitly opt out with ${prefix}verify=false. " +
-                        "https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#missing-pin"
+                        "https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#missing-pin"
                 }
                 if (http) logger.warn("Vendor: HTTP exposes traffic for $display (${prefix}allowHttp=true)")
                 if (!config.verify) {

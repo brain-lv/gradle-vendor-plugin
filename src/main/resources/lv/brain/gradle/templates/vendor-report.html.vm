@@ -181,7 +181,7 @@ button{padding:5px 10px;border:1px solid var(--line);border-radius:6px;backgroun
 #end
 </div>
 <p class="muted foot">Written by vendorReport from module-dependencies.json. &darr; dependencies, &uarr; jars that use it.
-<a href="https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/dependabot.md#respond-to-an-alert">Respond to a Dependabot alert</a>.
+<a href="https://brain-lv.github.io/gradle-vendor-plugin/dependabot.html#respond-to-an-alert">Respond to a Dependabot alert</a>.
 If this report saved you time, see “Support this project” in the plugin README.</p>
 </main>
 <script>

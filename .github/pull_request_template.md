@@ -13,22 +13,6 @@ gradle/version.properties. Write them for the people who use the plugins. Withou
 
 ## Release notes
 
-<!-- Describe the user-visible change and who it affects.
-Migration and rollback — include old and new settings and a working example.
-Tests — list Gradle, JVM and OS coverage and any unverified combinations.
-Benchmark impact — link raw observations, median and IQR, or explain why no timing changed.
-Remove these prompts before publishing. -->
-
-## Checks
-
-- [ ] `./gradlew check` passes
-- [ ] Docs updated (README, docs/, reference.md for new keys, tasks or messages)
-- [ ] Version in gradle/version.properties changed, if this is a release
-
-<!-- Release editor: include once when appropriate.
-If this release saved you time, consider [supporting maintenance](https://github.com/brain-lv/gradle-vendor-plugin#support-this-project).
--->
-
-Preview the Pages artifact locally. Page links are relative. Repository links
-follow main. Review new files in the PR until they merge. The build checks
-paths and headings against the checkout. Social cards and sitemap point at the production URL.
+<!-- Summarise the user-visible change. Keep operational details in the guides.
+For documentation changes, publish the docs branch first, pin its revision in
+gradle/version.properties and run ./gradlew docsCheck before review. -->

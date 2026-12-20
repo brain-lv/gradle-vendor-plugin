@@ -13,8 +13,19 @@ def positions = ['beginning','middle','end']
 def modes = ['flat','manual','plugin']
 def operations = ['package clean','package repeat','flat clean','flat repeat','manual clean','manual repeat',
                   'plugin clean','plugin repeat','switch','download','flat edit','manual edit','plugin edit','published clean']
-def data = new JsonSlurper().parse(new File('benchmarks/results.json'))
-def downloads = new JsonSlurper().parse(new File('benchmarks/download.json'))
+def snapshot = new File(System.getProperty('docs.source'))
+def fresh = args[0] == 'benchmarkRender'
+def output = new File(fresh ? 'build/benchmarks' : 'build/docs-rendered')
+if (!fresh && output.exists()) assert output.deleteDir()
+output.mkdirs()
+def readResults = { name ->
+    def local = new File(output, name)
+    def source = fresh && local.isFile() ? local : new File(snapshot,"data/$name")
+    println "Rendering $source"
+    new JsonSlurper().parse(source)
+}
+def data = readResults('results.json')
+def downloads = readResults('download.json')
 def samples = [:]
 sizes.each { size ->
     positions.each { pos ->
@@ -65,11 +76,6 @@ assert data.checkoutPluginVersion : 'Missing checkout version. Run benchmarkFull
 def stack = "Plugin ${data.checkoutPluginVersion} (checkout) · $machine.cpu · $memory GiB · $machine.os · $machine.java · Gradle $machine.gradle"
 def legend = 'Times show the median [Q1–Q3] in seconds unless labelled otherwise. The brackets span the middle half of observations (IQR).'
 def intro = [legend,'',stack,'']
-def shortTable = table(['SDK','Compile flat → bundle','Flat clean','Bundle clean','Flat repeat','Bundle repeat'],
-    sizes.collect { s -> [s, "$s → ${s.toInteger().intdiv(2)}"] +
-        ['flat clean','plugin clean','flat repeat','plugin repeat'].collect { timing(s,it) } })
-shortTable += intro + ["Bundle times use the checkout. Clean builds include verification, unpacking and repository setup. $repeat The benefit is a reviewed compile boundary shared across projects."]
-
 def comparison = intro + []
 sizes.each { s ->
     def half = s.toInteger().intdiv(2)
@@ -118,7 +124,7 @@ detail += ['## Does API position matter?', '',
 detail += table(['SDK','Position','Compile / runtime','Flat','Manual','Bundle'], sizes.collectMany { s ->
     positions.collect { p -> [s,p.capitalize(),"${s.toInteger().intdiv(2)} / $s"] + modes.collect { timing(s,it+' clean',p) } }
 })
-def scale = new JsonSlurper().parse(new File('benchmarks/scale.json'))
+def scale = readResults('scale.json')
 assert scale.trials == 5
 def workloadNames = [clean:'Clean project', repeat:'Unchanged', edit:'One Java edit',
                      'sync-classpaths':'IDE classpaths only', 'runtime-api':'Runtime library API change',
@@ -154,19 +160,12 @@ def raw = [notice, '', '# Build timings',''] + intro + table(['SDK','Operation',
     sizes.collectMany { s -> operations.collect { key -> [s,key] + (positions + [null]).collect { timing(s,key,it) } } })
 def home = ['> **200 JARs at runtime, 100 at compile time.** The application uses half of this SDK. A manual filter and a bundle both keep the other half off the compile classpath. With a bundle, teams share the same reviewed boundary.']
 raw += scaleSection
-def outputs = ['benchmarks/results.md':raw.join('\n')]
-['site/index.md':home, 'site/benchmarks.md':detail, 'site/comparison.md':comparison,
- 'README.md':shortTable, 'docs/outreach.md':shortTable].each { path, lines ->
-    def original = new File(path).text.replace('\r\n','\n')
+new File(output,'results.md').text = raw.join('\n')
+['index.md':home, 'benchmarks.md':detail, 'comparison.md':comparison].each { path, lines ->
+    def source = new File(snapshot,"content/$path").text.replace('\r\n','\n')
     def start = '<!-- timings -->'
     def end = '<!-- /timings -->'
-    assert original.count(start) == 1 && original.count(end) == 1
-    outputs[path] = original.take(original.indexOf(start) + start.size()) + '\n\n' + lines.join('\n') + '\n\n' + original.substring(original.indexOf(end))
+    assert source.count(start) == 1 && source.count(end) == 1 && source.indexOf(start) < source.indexOf(end)
+    new File(output,path).text = source.take(source.indexOf(start)) + lines.join('\n') + source.substring(source.indexOf(end) + end.size())
 }
-outputs.each { path, text ->
-    def file = new File(path)
-    if (args[0] == 'benchmarkCheck') {
-        if (file.text.replace('\r\n','\n') != text) throw new IllegalStateException("Stale $path. Run ./gradlew benchmarkRender.")
-    } else file.text = text
-}
-println "Validated ${outputs.size()} benchmark documents."
+println "Validated benchmark data and generated tables in $output"

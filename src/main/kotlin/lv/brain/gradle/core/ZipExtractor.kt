@@ -81,7 +81,7 @@ object ZipExtractor {
                 "The vendor distribution ${zipFile.name} has the SHA-256 $actual, but vendor.sha256 expects $expected. " +
                     "The file is damaged or not the expected release; it was not unpacked. Check vendor.version and " +
                     "vendor.url. Run ./gradlew vendorConfig in the distributor and get the correct ZIP and pin through a trusted channel. " +
-                    "Set vendor.sha256=<trusted 64 hex digits> only after review. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#wrong-checksum"
+                    "Set vendor.sha256=<trusted 64 hex digits> only after review. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#wrong-checksum"
             )
         }
     }
@@ -109,7 +109,7 @@ object ZipExtractor {
     private fun checkedEntry(root: Path, name: String): Path {
         fun unsafe(): Nothing = error(
             "Illegal ZIP entry outside target directory: $name. This could overwrite unrelated files. " +
-                "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#unsafe-entry"
+                "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#unsafe-entry"
         )
         // Apply the same rules on Unix and Windows, including UNC, drives and alternate streams.
         if (name.isEmpty() || name.startsWith('/') || '\\' in name || ':' in name || '\u0000' in name ||

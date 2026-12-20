@@ -75,6 +75,10 @@ jobs:
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
 
   publish:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     needs: check
     if: >-
       github.repository == 'brain-lv/gradle-vendor-plugin' && github.actor_id == '729174' &&
@@ -124,3 +128,13 @@ jobs:
         run: |
           { cat build/release-notes.md; printf '\n---\nReleased from %s\n' "$PR_URL"; } > "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" --target "$TARGET" --title "$PR_TITLE" --notes-file "$RUNNER_TEMP/notes.md" --latest
+
+  documentation:
+    needs: github-release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      release_ref: ${{ github.event.pull_request.merge_commit_sha }}

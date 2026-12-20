@@ -29,7 +29,7 @@ internal data class Modification(val gav: String, val hash: String, val reason: 
     }
 }
 
-internal const val MAVEN_HELP = "https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#maven-verification"
+internal const val MAVEN_HELP = "https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#maven-verification"
 
 internal data class ArtifactVerdict(val status: String, val expected: String, val summary: String) {
     fun approved(gav: String, actual: String, rules: List<Modification>, today: LocalDate): ArtifactVerdict {

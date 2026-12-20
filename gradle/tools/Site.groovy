@@ -23,8 +23,17 @@ def primary = [index:'Home', why:'Why use it?', demo:'Demo', benchmarks:'Benchma
 def secondary = [alignment:'Version alignment', 'maven-verification':'Compare JARs', dependabot:'Dependabot', inventory:'SBOM & licences', security:'Security', migration:'Migration',
                  managers:'Plan a pilot', errors:'Troubleshooting', support:'Support']
 def pages = primary + secondary
-def files = new File('site').listFiles()
-assert pages.keySet() == files.findAll { it.name.endsWith('.md') }.collect { it.name.dropRight(3) }.toSet()
+def snapshot = new File(System.getProperty('docs.source'))
+def contentDir = new File(snapshot,'content')
+def generated = new File('build/docs-rendered')
+def files = new File(snapshot,'assets').listFiles()
+def sources = contentDir.listFiles().findAll { it.name.endsWith('.md') }.collectEntries { [(it.name):it] }
+generated.listFiles().each { sources[it.name] = it }
+sources.keySet().sort().each { name ->
+    def slug = name.dropRight(3)
+    if (!pages.containsKey(slug)) pages[slug] = slug.capitalize()
+}
+new File(snapshot,'data').eachFile { file -> new File(out,file.name).bytes = file.bytes }
 def escape = { text -> escapeXml(text.toString()) }
 def menu = { entries, current ->
     entries.collect { slug, label ->
@@ -38,7 +47,7 @@ def urls = pages.keySet().collect { "<url><loc>$base${it}.html</loc></url>" }.jo
 new File(out, 'sitemap.xml').text = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + urls + '</urlset>'
 def extensions = [TablesExtension.create()]
 def parser = Parser.builder().extensions(extensions).build()
-def renderer = HtmlRenderer.builder().extensions(extensions).build()
+def renderer = HtmlRenderer.builder().sanitizeUrls(true).extensions(extensions).build()
 def titles = [] as Set
 def descriptions = [] as Set
 def checkVersions = { content, doc ->
@@ -47,15 +56,23 @@ def checkVersions = { content, doc ->
     }
 }
 pages.each { slug, label ->
-    def source = new File("site/${slug}.md").text.replace('$repo', repo).replace('$pluginVersion', pluginVersion)
+    def source = sources[slug + ".md"].text.replace('$repo', repo).replace('$pluginVersion', pluginVersion)
     checkVersions(source, slug)
     def title = escape(search[slug] ?: (source =~ /(?m)^# (.+)/)[0][1])
     def body = renderer.render(parser.parse(source))
+    body = body.replaceAll(/href="([a-z0-9-]+)\.md(?=["#])/) { match, target -> "href=\"${target}.html" }
     def description = (body =~ /(?s)<p>(.+?)<\/p>/)[0][1].replaceAll(/<[^>]+>/, '').replace('"','&quot;').take(220)
     assert titles.add(title) && descriptions.add(description) : "Duplicate metadata on $slug"
     def levels = (body =~ /<h([1-6])>/).collect { it[1].toInteger() }
     assert levels.count(1) == 1 && levels.first() == 1 && levels.collate(2,1,false).every { a,b -> b <= a+1 } : "Invalid heading order on $slug"
     (body =~ /<img [^>]+>/).each { assert it =~ /alt="[^"]+"/ : "Missing image description on $slug" }
+    def used = [:].withDefault { 0 }
+    body = body.replaceAll(/<h([1-6])>(.*?)<\/h[1-6]>/) { all, level, titleText ->
+        def key = titleText.replaceAll(/<[^>]+>|&[a-z]+;/,'').trim().toLowerCase(Locale.ROOT).replaceAll(/[^\p{L}\p{N} _-]/,'').replace(' ','-')
+        def count = used[key]++
+        def id = count ? "$key-$count" : key
+        "<h$level id=\"$id\">$titleText</h$level>"
+    }
     body = body.replace('<table>', '<div class="scroll" tabindex="0"><table>').replace('</table>', '</table></div>')
     new File(out, "${slug}.html").text = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -100,17 +117,27 @@ pages.keySet().each { slug ->
                 checkHeading(target, parts[1], link, slug)
             }
         } else if (link.startsWith('https://')) return
-        else target = new File(out, link)
+        else {
+            def parts = link.split('#',2)
+            target = parts[0] ? new File(out,parts[0]) : new File(out,slug+'.html')
+            if (parts.size() == 2 && target.isFile()) assert target.text.contains("id=\"${parts[1]}\"") : "Missing $link on $slug"
+        }
         assert target.exists() : "Broken link $link on $slug"
     }
 }
-def docs = new File('.').listFiles().findAll { it.name.endsWith('.md') } + new File('docs').listFiles().findAll { it.name.endsWith('.md') }
+def docs = new File('.').listFiles().findAll { it.name.endsWith('.md') } + new File('.github').listFiles().findAll { it.name.endsWith('.md') }
 new File('samples').eachDir { dir ->
     def readme = new File(dir,'README.md')
     if (readme.exists()) docs << readme
 }
 docs.each { doc ->
     (doc.text =~ /\]\(([^ )]+)\)/).each { match, link ->
+        if (link.startsWith(base)) {
+            def fields = link.substring(base.size()).split('#',2)
+            def page = new File(out,fields[0] ?: 'index.html')
+            assert page.isFile() && (fields.size() == 1 || page.text.contains("id=\"${fields[1]}\"")) : "Broken Pages link $link in $doc"
+            return
+        }
         if (link.contains(':')) return
         def parts = link.split('#', 2)
         def target = parts[0] ? new File(doc.absoluteFile.parentFile, parts[0]) : doc

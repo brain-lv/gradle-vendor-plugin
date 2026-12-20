@@ -73,8 +73,11 @@ def online = tasks.register('requireBenchmarkNetwork') {
         if (offline) throw new GradleException('Fresh loopback transfers require online mode. Use ./gradlew benchmarkBuilds --offline for local timings.')
     }
 }
-def render = tool('benchmarkRender', 'Render', 'Regenerate Markdown tables from the committed JSON files.')
-def verifyTables = tool('benchmarkCheck', 'Render', 'Fail on invalid data or stale benchmark tables.')
+def render = tool('benchmarkRender', 'Render', 'Render new measurements into build/benchmarks.')
+def verifyTables = tool('benchmarkCheck', 'Render', 'Validate pinned data and generate tables for Pages.')
+[smoke,measure,downloads,scale].each { provider ->
+    provider.configure { systemProperty 'benchmark.portal', '4.1.1' } // Historical Portal control, independent of docs.
+}
 [simple, enterprise, patched, boundary, smoke, measure, downloads].each { provider ->
     provider.configure { dependsOn checkout }
 }
@@ -93,14 +96,45 @@ tasks.register('benchmarkFull') {
     description = 'Measure builds and downloads and refresh all published benchmark files.'
     dependsOn measure, downloads, render
 }
-def site = tool('siteBuild', 'Site', 'Build Pages and check links, headings and metadata.')
-def docsVersion = project.version.toString()
-site.configure {
-    systemProperty 'site.version', docsVersion
-    classpath += markdown
-    mustRunAfter render, scale
+def version = project.version.toString()
+def localDocs = providers.gradleProperty('docsDir').orNull
+def requested = gradle.startParameter.taskNames.collect { it.tokenize(':').last() }
+if (localDocs && (System.getenv('GITHUB_ACTIONS') || !requested || !requested.every { it in ['docsPreview','sitePreview'] })) {
+    throw new GradleException('Use -PdocsDir only for local docsPreview. Validation always uses the pinned revision.')
 }
-tool('sitePreview', 'Preview', 'Serve the checked site on http://127.0.0.1:8000/').configure { dependsOn site }
+def docsPath = localDocs ? file(localDocs) : layout.buildDirectory.dir('documentation').get().asFile
+def fetchDocs = tool('docsFetch','Docs','Retrieve and verify the pinned documentation snapshot.')
+if (localDocs) fetchDocs.configure { systemProperty 'docs.dir', docsPath.absolutePath }
+[verifyTables,render].each { provider ->
+    provider.configure {
+        dependsOn fetchDocs
+        systemProperty 'docs.source', docsPath.absolutePath
+    }
+}
+def site = tool('docsBuild', 'Site', 'Build the pinned Pages site and validate links and examples.')
+site.configure {
+    dependsOn verifyTables
+    systemProperty 'site.version', version
+    systemProperty 'docs.source', docsPath.absolutePath
+    classpath += markdown
+}
+def reference = tasks.register('docsReference', Test) {
+    dependsOn fetchDocs
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'docs' }
+    inputs.file(new File(docsPath, 'content/reference.md'))
+    systemProperty 'docs.reference', new File(docsPath, 'content/reference.md').absolutePath
+}
+tasks.register('docsCheck') {
+    group = 'verification'
+    description = 'Validate version, property reference, examples and the rendered site.'
+    dependsOn site, reference, 'samples'
+}
+tasks.register('siteBuild') { dependsOn site }
+tool('docsPreview','Preview','Serve the built site on http://127.0.0.1:8000/').configure { dependsOn site }
+tasks.register('sitePreview') { dependsOn 'docsPreview' }
+
 tool('releaseNotes', 'ReleaseNotes', 'Extract release notes from PR_BODY into build/release-notes.md.').configure {
     environment 'PR_BODY', providers.environmentVariable('PR_BODY').getOrElse('')
 }

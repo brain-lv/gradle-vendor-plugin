@@ -17,4 +17,4 @@ Smallest synthetic setup, command and configuration-cache flags
 
 Expected result and actual error with paths and tokens removed
 
-Please use SECURITY.md for sensitive findings.
+Please use .github/SECURITY.md for sensitive findings.

@@ -178,7 +178,7 @@ internal object VendorClashDetector {
         appendLine("If both versions are really meant to differ, list the library in vendor.clashIgnore")
         appendLine("(for example vendor.clashIgnore=org.lite:*), or turn the check off with vendor.clashCheck=false.")
         appendLine("To avoid loading an incompatible version, align the versions and run ./gradlew verifyVendorClasspath.")
-        append("https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#version-clash")
+        append("https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#version-clash")
     }
 
     fun collect(root: ResolvedComponentResult, graph: String, vendorCoordinates: Set<String>): List<DependencyRequest> {

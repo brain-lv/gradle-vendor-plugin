@@ -83,7 +83,7 @@ class DeliveryFeaturesTest {
         assertTrue("com.acme.Api references org.lite.Lite" in html, html)
         assertTrue("packages of classes that vendor jars use but no jar has" in html && "org.slf4j" in html, html)
         // The guide is an explicit user navigation. No network resources may load on opening the page.
-        val guide = "<a href=\"https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/dependabot.md#respond-to-an-alert\">Respond to a Dependabot alert</a>"
+        val guide = "<a href=\"https://brain-lv.github.io/gradle-vendor-plugin/dependabot.html#respond-to-an-alert\">Respond to a Dependabot alert</a>"
         assertTrue(guide in html, html)
         assertTrue("<script>" in html && "http" !in html.substringAfter("<body>").replace(guide, ""), "the page needs no network")
     }

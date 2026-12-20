@@ -6,11 +6,16 @@
 #
 name: Pages
 on:
+  workflow_call:
+    inputs:
+      release_ref:
+        type: string
+        required: true
   workflow_dispatch:
   pull_request:
     branches: [main]
   push:
-    branches: ['**']
+    branches-ignore: ['main', 'docs/**']
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: true
@@ -18,19 +23,24 @@ permissions:
   contents: read
 jobs:
   build:
+    name: Documentation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
-      - name: Build and check links, headings, image descriptions and metadata
-        run: bash .github/gradle-check.sh benchmarkCheck siteBuild
+      - name: Check documentation revision, version, properties, examples and site
+        run: |
+          bash .github/gradle-check.sh docsCheck
+          echo "Documentation for $(cat build/site-version.txt)" >> "$GITHUB_STEP_SUMMARY"
+          grep '^documentationCommit=' gradle/version.properties >> "$GITHUB_STEP_SUMMARY"
       - name: Confirm all four plugins and the implementation JAR are downloadable
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (inputs.release_ref != '' && (github.event_name == 'release' || github.event.pull_request.merged == true))
         timeout-minutes: 30
         shell: bash
         run: |
@@ -50,7 +60,7 @@ jobs:
         with:
           path: build/pages
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (inputs.release_ref != '' && (github.event_name == 'release' || github.event.pull_request.merged == true))
     needs: build
     runs-on: ubuntu-latest
     environment: github-pages

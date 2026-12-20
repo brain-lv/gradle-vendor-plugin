@@ -208,7 +208,7 @@ tasks.test {
         )
     }
     useJUnitPlatform {
-        excludeTags("gradle-matrix-only", "benchmark")
+        excludeTags("gradle-matrix-only", "benchmark", "docs")
     }
     testLogging {
         showStandardStreams = true
@@ -234,7 +234,7 @@ tasks.register<Test>("benchmark") {
 }
 
 // Integration tests on the oldest supported Gradle (README: "Gradle 8.11 or newer") and the latest Gradle 8 and 9;
-// options are described in docs/development.md.
+// options are described at https://brain-lv.github.io/gradle-vendor-plugin/development.html.
 val integrationGradleVersions = mapOf("Min" to "8.11.1", "8" to "8.14.9", "9" to "9.9.4")
 
 val integrationJvm = providers.gradleProperty("integrationJava").getOrElse("17").toInt()

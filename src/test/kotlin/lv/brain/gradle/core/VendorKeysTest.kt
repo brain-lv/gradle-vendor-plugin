@@ -131,9 +131,10 @@ class VendorKeysTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Tag("docs")
     fun `the reference lists every key`() {
-        val reference = File("docs/reference.md").readText()
+        val reference = File(System.getProperty("docs.reference")).readText()
         val missing = VendorKeys.ALL.filter { it.name != "vendor.sample" && "`${it.docName}`" !in reference }.map { it.docName }
-        assertEquals(emptyList<String>(), missing, "docs/reference.md does not list these keys")
+        assertEquals(emptyList<String>(), missing, "content/reference.md does not list these keys")
     }
 }

@@ -11,7 +11,7 @@ Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
 Start with a synthetic reproduction and the smallest change that covers
 both Gradle DSLs. Include a regression test, update the reference and
 troubleshooting guides and keep MPL notices intact. Run `./gradlew spotlessApply`
-and `./gradlew check`. See [development](docs/development.md) and
+and `./gradlew check`. See [development](https://brain-lv.github.io/gradle-vendor-plugin/development.html) and
 [security reporting](SECURITY.md). Support is best effort with no response SLA.
 
 ## Compatibility targets

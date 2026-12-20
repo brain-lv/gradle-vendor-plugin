@@ -14,10 +14,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
 // Keep the comparison reproducible even while the checkout targets an unpublished version.
-@groovy.transform.Field final String portalVersion = new groovy.json.JsonSlurper().parse(new File(root, 'benchmarks/results.json')).publishedPluginVersion
+@groovy.transform.Field final String portalVersion = System.getProperty('benchmark.portal')
 def smoke = args[0] == 'benchmarkSmoke'
 def trials = smoke ? 1 : 5
-def dest = new File(root, smoke ? 'build/smoke' : 'benchmarks')
+def dest = new File(root, smoke ? 'build/smoke' : 'build/benchmarks')
 def sizes = smoke ? [10] : [10, 100, 200]
 def positions = smoke ? ['middle'] : ['beginning', 'middle', 'end']
 def folderFor = { n, position -> new File(root, "build/${smoke ? 'half-smoke' : 'half'}/$n/$position") }
@@ -127,7 +127,7 @@ def profile(File app, File sdk, int trials) {
         reset(app)
         def start = System.nanoTime()
         def output = build(app, ['measure','--no-build-cache','--no-configuration-cache','--info',
-            '--init-script',new File(root,'benchmarks/profile.gradle').absolutePath])
+            '--init-script',new File(root,'gradle/tools/profile.gradle').absolutePath])
         def elapsed = System.nanoTime() - start
         def duration = { key ->
             def matches = output =~ /Vendor $key ns=(\d+)/

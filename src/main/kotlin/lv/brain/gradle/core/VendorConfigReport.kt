@@ -55,7 +55,7 @@ internal object VendorConfigReport {
                 unread.forEach { add("  $it") }
             }
             add("")
-            add("All keys and their defaults: docs/reference.md")
+            add("All keys and their defaults: https://brain-lv.github.io/gradle-vendor-plugin/reference.html")
         }
     }
 

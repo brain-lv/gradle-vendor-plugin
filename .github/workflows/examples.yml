@@ -36,5 +36,5 @@ jobs:
       - name: Validate the SDK submission snapshot without uploading
         if: runner.os == 'Linux'
         run: |
-          jq -ef docs/snapshot.jq samples/01-simple/build/sdk/build/vendor/vendor-sbom.cdx.json > build/snapshot.json
+          jq -ef gradle/tools/snapshot.jq samples/01-simple/build/sdk/build/vendor/vendor-sbom.cdx.json > build/snapshot.json
           jq -e '[.manifests[].resolved[].package_url] | contains(["pkg:maven/commons-io/commons-io@2.15.1","pkg:maven/org.apache.commons/commons-lang3@3.14.0"])' build/snapshot.json

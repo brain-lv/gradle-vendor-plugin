@@ -284,7 +284,7 @@ internal class VendorJarChecks(
                         "  ${meta.file.name} (${meta.groupId}:${meta.artifactId}:${meta.version}): " +
                             meta.licenses.joinToString { "$it [${LicensePolicy.normalize(it)}]" }
                     } + "\nShipping these jars would violate the configured policy. Replace them with approved versions " +
-                    "and run ./gradlew resolveVendorModules. https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/troubleshooting.md#licence-denied"
+                    "and run ./gradlew resolveVendorModules. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#licence-denied"
             )
         }
         return linkedMapOf(
