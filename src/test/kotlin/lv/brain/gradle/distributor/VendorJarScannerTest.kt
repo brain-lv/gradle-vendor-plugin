@@ -56,6 +56,36 @@ class VendorJarScannerTest {
     )
 
     @Test
+    fun `version suffix in a renamed jar title is stripped only when it matches the declared version`() {
+        val title = mapOf("Implementation-Title" to "example-lib-2.1", "Implementation-Version" to "2.1")
+        assertEquals("example-lib", identify(jar("renamed.jar", title)).name)
+        assertEquals("example-lib-2.1", identify(jar("other.jar", title + ("Implementation-Version" to "3.0"))).name)
+        val rule = lv.brain.gradle.core.GroupRule(Regex("(example-lib-2[.]1)-custom[.]jar"), "org.example")
+        assertEquals("example-lib", identify(jar("example-lib-2.1-custom.jar", title), groupRules = listOf(rule)).name)
+    }
+
+    @Test
+    fun `spring security keeps the version separate with broad rules and abbreviated module names`() {
+        val file = jar(
+            "spring-security-config-6.2.1.jar",
+            mapOf("Implementation-Title" to "spring-security-config", "Implementation-Version" to "6.2.1",
+                "Automatic-Module-Name" to "spring.security.config"),
+            mapOf("org/springframework/security/config/X" to emptyClass("org/springframework/security/config/X"))
+        )
+        val expected = JarCoordinates("org.springframework.security", "spring-security-config", "6.2.1")
+        assertEquals(expected, identify(file))
+        for (regex in listOf("spring-security-.*[.]jar", "(spring-security-.*)[.]jar", "(spring-security-config)-([0-9.]+)[.]jar")) {
+            val rule = lv.brain.gradle.core.GroupRule(Regex(regex), expected.group)
+            assertEquals(expected, identify(file, groupRules = listOf(rule)))
+        }
+        val legacy = jar("spring-security-web-5.2.0.RELEASE.jar", emptyMap())
+        assertEquals("spring-security-web", identify(legacy).name)
+        assertEquals("5.2.0.RELEASE", identify(legacy).version)
+        val rebuilt = jar("example-lib-2.1.jar", mapOf("Implementation-Title" to "example-lib-2.1", "Implementation-Version" to "2.1"))
+        assertEquals("example-lib", identify(rebuilt).name)
+    }
+
+    @Test
     fun `searchkit analysis is detected as org example searchkit with a clean version`() {
         val jar = jar("searchkit-analysis-4.2.1.jar", searchkitManifest("analysis"))
 
@@ -271,7 +301,9 @@ class VendorJarScannerTest {
         assertEquals("open-source", rule.origin)
         assertEquals("vendor-public", lv.brain.gradle.core.GroupRule.parse("vendor.rule.4", "^x$ -> g vendor-public").origin)
         assertEquals(JarCoordinates("org.springframework", "spring-core", "6.1.3"), identify(jar, groupRules = listOf(rule)))
-        assertEquals(JarCoordinates("org.springframework.core", "spring-core", "6.1.3"), identify(jar))
+        assertEquals(JarCoordinates("org.springframework", "spring-core", "6.1.3"), identify(jar))
+        val privateRule = lv.brain.gradle.core.GroupRule.parse("vendor.rule.5", "^(spring-core)-(.+)[.]jar$ -> private.sdk vendor-private")
+        assertEquals(JarCoordinates("private.sdk", "spring-core", "6.1.3"), identify(jar, groupRules = listOf(privateRule)))
         val noVersion = lv.brain.gradle.core.GroupRule.parse("vendor.rule.2", "^(acme-[a-z]+)(?:-(\\d.*))?\\.jar$ -> com.acme vendor")
         val acme = File(tempDir, "acme-core.jar").also { SyntheticJars.write(it, mapOf("com/acme/A.class" to SyntheticJars.clazz("com/acme/A"))) }
         assertEquals(JarCoordinates("com.acme", "acme-core", "9.9.9"), identify(acme, groupRules = listOf(noVersion)))

@@ -10,7 +10,10 @@ package lv.brain.gradle.core
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.zip.ZipInputStream
 
 object ZipExtractor {
@@ -20,7 +23,8 @@ object ZipExtractor {
 
     fun isCurrent(zipFile: File, extractDir: File, expectedSha256: String? = null, publicKey: String? = null): Boolean {
         val marker = File(extractDir, READY_MARKER)
-        return marker.isFile && marker.readText() == fingerprint(zipFile, expectedSha256, publicKey)
+        return marker.isFile && (expectedSha256 == null || sha256(zipFile) == expectedSha256) &&
+            marker.readText() == fingerprint(zipFile, expectedSha256, publicKey)
     }
 
     fun unpackedFingerprint(extractDir: File): String =
@@ -46,16 +50,25 @@ object ZipExtractor {
         signatureFile: File? = null,
         publicKey: String? = null
     ) {
-        if (isCurrent(zipFile, extractDir, expectedSha256, publicKey)) return
+        val logger = org.gradle.api.logging.Logging.getLogger(ZipExtractor::class.java)
+        val start = System.nanoTime()
         if (publicKey != null) VendorSignature.requireValid(zipFile, signatureFile, publicKey)
         if (expectedSha256 != null) requireSha256(zipFile, expectedSha256)
 
+        val verified = System.nanoTime()
+        logger.info("Vendor verification ns={}", verified - start)
+        // The verified digest already identifies the complete file. Never trust a marker instead of checking the pin.
+        val expected = fingerprint(zipFile, expectedSha256, publicKey)
+        val marker = File(extractDir, READY_MARKER)
+        fun current() = marker.isFile && marker.readText() == expected
+        if (current()) return
         extractDir.parentFile.mkdirs()
         val lockFile = File(extractDir.parentFile, "${extractDir.name}.lock")
         RandomAccessFile(lockFile, "rw").channel.use { channel ->
             channel.lock().use {
-                if (!isCurrent(zipFile, extractDir, expectedSha256, publicKey)) {
-                    replaceWithStaging(zipFile, extractDir, fingerprint(zipFile, expectedSha256, publicKey))
+                if (!current()) {
+                    replaceWithStaging(zipFile, extractDir, expected)
+                    logger.info("Vendor unpack ns={}", System.nanoTime() - verified)
                 }
             }
         }
@@ -67,36 +80,75 @@ object ZipExtractor {
             throw org.gradle.api.GradleException(
                 "The vendor distribution ${zipFile.name} has the SHA-256 $actual, but vendor.sha256 expects $expected. " +
                     "The file is damaged or not the expected release; it was not unpacked. Check vendor.version and " +
-                    "vendor.url, or update vendor.sha256 from the .sha256 file published with the ZIP."
+                    "vendor.url. Run ./gradlew vendorConfig in the distributor and get the correct ZIP and pin through a trusted channel. " +
+                    "Set vendor.sha256=<trusted 64 hex digits> only after review. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#wrong-checksum"
             )
         }
     }
 
     private fun replaceWithStaging(zipFile: File, extractDir: File, fingerprint: String) {
-        val stagingDir = File(extractDir.parentFile, "${extractDir.name}.staging")
-        if (stagingDir.exists()) stagingDir.deleteRecursively()
-        stagingDir.mkdirs()
+        val stagingDir = Files.createTempDirectory(extractDir.parentFile.toPath(), ".vendor-staging-")
         try {
-            unzip(zipFile, stagingDir)
-            File(stagingDir, READY_MARKER).writeText(fingerprint)
-            if (extractDir.exists()) extractDir.deleteRecursively()
-            Files.move(stagingDir.toPath(), extractDir.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            unzip(zipFile, stagingDir.toFile())
+            Files.writeString(stagingDir.resolve(READY_MARKER), fingerprint, StandardOpenOption.CREATE_NEW)
+            deleteTree(extractDir.toPath())
+            Files.move(stagingDir, extractDir.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } finally {
-            if (stagingDir.exists()) stagingDir.deleteRecursively()
+            deleteTree(stagingDir)
         }
     }
 
+    private fun deleteTree(path: Path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        // Files.walk does not follow symbolic links, including links in an old cache.
+        Files.walk(path).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+        }
+    }
+
+    private fun checkedEntry(root: Path, name: String): Path {
+        fun unsafe(): Nothing = error(
+            "Illegal ZIP entry outside target directory: $name. This could overwrite unrelated files. " +
+                "Reject the ZIP and request a clean ./gradlew packageVendorDistribution. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#unsafe-entry"
+        )
+        // Apply the same rules on Unix and Windows, including UNC, drives and alternate streams.
+        if (name.isEmpty() || name.startsWith('/') || '\\' in name || ':' in name || '\u0000' in name ||
+            name.split('/').any { it == ".." }
+        ) unsafe()
+        val candidate = root.resolve(name).normalize()
+        if (candidate == root || candidate == root.resolve(READY_MARKER)) unsafe()
+        if (candidate.startsWith(root)) {
+            var part = root
+            for (segment in root.relativize(candidate)) {
+                part = part.resolve(segment)
+                if (Files.isSymbolicLink(part)) unsafe()
+            }
+            val canonical = candidate.toFile().canonicalFile.toPath()
+            if (canonical == root) unsafe()
+            if (canonical.startsWith(root)) return canonical
+        }
+        unsafe()
+    }
+
     internal fun unzip(zipFile: File, targetDir: File) {
-        val root = targetDir.canonicalPath + File.separator
+        check(!Files.isSymbolicLink(targetDir.toPath())) { "Refusing a symbolic link as the extraction directory" }
+        val root = targetDir.toPath().toRealPath()
+        val buffer = ByteArray(64 * 1024)
         ZipInputStream(zipFile.inputStream().buffered(128 * 1024)).use { zis ->
             generateSequence { zis.nextEntry }.forEach { entry ->
-                val outFile = File(targetDir, entry.name)
-                check(outFile.canonicalPath.startsWith(root)) { "Illegal ZIP entry outside target directory: ${entry.name}" }
+                val outputPath = checkedEntry(root, entry.name)
                 if (entry.isDirectory) {
-                    outFile.mkdirs()
+                    Files.createDirectories(outputPath)
                 } else {
-                    outFile.parentFile.mkdirs()
-                    outFile.outputStream().buffered(64 * 1024).use { zis.copyTo(it) }
+                    Files.createDirectories(outputPath.parent)
+                    // Never restore Unix link metadata. A link payload is inert data in a new regular file.
+                    Files.newOutputStream(outputPath, StandardOpenOption.CREATE_NEW, LinkOption.NOFOLLOW_LINKS).use { output ->
+                        while (true) {
+                            val count = zis.readNBytes(buffer, 0, buffer.size)
+                            if (count == 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
                 }
                 zis.closeEntry()
             }
@@ -112,7 +164,7 @@ object ZipExtractor {
     }
 
     private fun fingerprint(zipFile: File, expectedSha256: String?, publicKey: String?): String =
-        "source=${zipFile.canonicalPath}\nsize=${zipFile.length()}\ncontent=${contentDigest(zipFile)}\n" +
+        "source=${zipFile.canonicalPath}\nsize=${zipFile.length()}\ncontent=${expectedSha256 ?: contentDigest(zipFile)}\n" +
             (expectedSha256?.let { "sha256=$it\n" } ?: "") +
             (publicKey?.let { "signedBy=${VendorSignature.keyId(it)}\n" } ?: "")
 }

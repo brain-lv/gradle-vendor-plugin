@@ -87,13 +87,15 @@ internal object VendorSignature {
         if (signatureFile == null || !signatureFile.isFile) {
             throw GradleException(
                 "vendor.signing.publicKey is set, but the vendor distribution ${zip.name} has no signature " +
-                    "(${zip.name}$SUFFIX next to it). The distributor signs it when vendor.signing.key is set; it was not unpacked."
+                    "(${zip.name}$SUFFIX next to it). The distributor signs it when vendor.signing.key is set; it was not unpacked. " +
+                    "Reissue the ZIP and .sig with ./gradlew packageVendorDistribution using the approved key. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#bad-signature"
             )
         }
         if (!verify(zip, signatureFile.readText(), publicKey(publicKeyText))) {
             throw GradleException(
                 "The signature of the vendor distribution ${zip.name} does not match vendor.signing.publicKey. The file was " +
-                    "changed or signed with another key; it was not unpacked."
+                    "changed or signed with another key; it was not unpacked. " +
+                    "Reissue the ZIP and .sig with ./gradlew packageVendorDistribution using the approved key. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#bad-signature"
             )
         }
     }

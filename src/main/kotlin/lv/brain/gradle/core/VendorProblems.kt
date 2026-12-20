@@ -59,7 +59,7 @@ internal class VendorProblems(private val problems: Problems?) {
         private val SUPPORTED: Boolean = GradleVersion.current().baseVersion >= GradleVersion.version("8.13")
 
         /** Where the checks are explained. */
-        const val DOCS = "https://github.com/brain-lv/gradle-vendor-plugin/blob/main/docs/delivery-checks.md"
+        const val DOCS = "https://brain-lv.github.io/gradle-vendor-plugin/delivery-checks.html"
     }
 }
 

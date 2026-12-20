@@ -1,0 +1,44 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
+# Artifact regex, Maven group and corroborating package prefix (space separated)
+spring-security-.* org.springframework.security org.springframework.security
+spring-boot(-.*)? org.springframework.boot org.springframework.boot
+spring-data-.* org.springframework.data org.springframework.data
+spring-integration-.* org.springframework.integration org.springframework.integration
+spring-batch-.* org.springframework.batch org.springframework.batch
+spring-(aop|aspects|beans|context|context-support|core|expression|jdbc|jms|messaging|orm|oxm|test|tx|web|webflux|webmvc|websocket) org.springframework org.springframework
+lucene-.* org.apache.lucene org.apache.lucene
+commons-(lang3|collections4|compress|math3|text|csv|pool2|configuration2|dbcp2) org.apache.commons org.apache.commons
+commons-io commons-io org.apache.commons.io
+commons-codec commons-codec org.apache.commons.codec
+commons-logging commons-logging org.apache.commons.logging
+httpclient5.* org.apache.httpcomponents.client5 org.apache.hc.client5
+httpcore5.* org.apache.httpcomponents.core5 org.apache.hc.core5
+poi(-.*)? org.apache.poi org.apache.poi
+camel-.* org.apache.camel org.apache.camel
+jackson-(core|databind|annotations) com.fasterxml.jackson.core com.fasterxml.jackson
+jackson-(core|databind) tools.jackson.core tools.jackson
+slf4j-.* org.slf4j org.slf4j
+logback-.* ch.qos.logback ch.qos.logback
+log4j-(api|core) org.apache.logging.log4j org.apache.logging.log4j
+hibernate-core org.hibernate.orm org.hibernate
+jakarta.persistence-api jakarta.persistence jakarta.persistence
+org.eclipse.persistence.* org.eclipse.persistence org.eclipse.persistence
+netty-.* io.netty io.netty
+okhttp com.squareup.okhttp3 okhttp3
+reactor-core io.projectreactor reactor
+bc(prov|pkix|util)-.* org.bouncycastle org.bouncycastle
+nimbus-jose-jwt com.nimbusds com.nimbusds
+junit-jupiter-.* org.junit.jupiter org.junit.jupiter
+mockito-.* org.mockito org.mockito
+assertj-core org.assertj org.assertj
+guava com.google.guava com.google.common
+gson com.google.code.gson com.google.gson
+protobuf-java com.google.protobuf com.google.protobuf
+kotlin-stdlib.* org.jetbrains.kotlin kotlin
+kotlinx-coroutines-.* org.jetbrains.kotlinx kotlinx.coroutines
+kotlinx-serialization-.* org.jetbrains.kotlinx kotlinx.serialization

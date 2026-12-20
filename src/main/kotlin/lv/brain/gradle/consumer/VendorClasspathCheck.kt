@@ -176,7 +176,9 @@ internal object VendorClashDetector {
         appendLine("The vendor jars of these libraries are what the vendor software was built and tested with. Use the vendor")
         appendLine("version in the project, or remove the library from the project and take it from the vendor bundle.")
         appendLine("If both versions are really meant to differ, list the library in vendor.clashIgnore")
-        append("(for example vendor.clashIgnore=org.lite:*), or turn the check off with vendor.clashCheck=false.")
+        appendLine("(for example vendor.clashIgnore=org.lite:*), or turn the check off with vendor.clashCheck=false.")
+        appendLine("To avoid loading an incompatible version, align the versions and run ./gradlew verifyVendorClasspath.")
+        append("https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#version-clash")
     }
 
     fun collect(root: ResolvedComponentResult, graph: String, vendorCoordinates: Set<String>): List<DependencyRequest> {
@@ -202,13 +204,16 @@ internal object VendorClashDetector {
                 val requested = constraint.requiredVersion.ifEmpty { constraint.strictVersion }
                     .ifEmpty { constraint.preferredVersion }
                 if (requested.isEmpty()) continue
+                val aligned = !fromVendor && dependency.selected.selectionReason.descriptions.any {
+                    it.description.startsWith(VendorAlignment.REASON)
+                }
                 requests += DependencyRequest(
                     requester = if (id is ProjectComponentIdentifier) "project '${id.projectPath}'" else id.displayName,
                     fromVendor = fromVendor,
                     fromProject = fromProject,
                     group = selector.group,
                     module = selector.module,
-                    requested = requested,
+                    requested = if (aligned) dependency.selected.moduleVersion?.version ?: requested else requested,
                     selected = dependency.selected.moduleVersion?.version,
                     graph = graph
                 )
@@ -266,6 +271,10 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
     @get:Input
     abstract val fileNameIdentity: ListProperty<String>
 
+    /** Snapshot from settings when the distribution was already indexed. */
+    @get:Input
+    abstract val indexedCoordinates: ListProperty<String>
+
     /** The unpacked distributions. */
     @get:Internal
     abstract val vendorRoots: ConfigurableFileCollection
@@ -275,6 +284,7 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
     abstract val okMarker: RegularFileProperty
 
     init {
+        indexedCoordinates.convention(emptyList())
         clashIgnore.convention(emptyList())
         fileNameIdentity.convention(emptyList())
         failOnClash.convention(true)
@@ -288,7 +298,8 @@ abstract class VerifyVendorClasspathTask : DefaultTask() {
      */
     @TaskAction
     fun verify() {
-        val vendor = vendorRoots.files.flatMapTo(LinkedHashSet()) { VendorRepositoryLayout.moduleCoordinates(it) }
+        val vendor = indexedCoordinates.get().takeIf { it.isNotEmpty() }?.toSet()
+            ?: vendorRoots.files.flatMapTo(LinkedHashSet()) { VendorRepositoryLayout.moduleCoordinates(it) }
         val requests = VendorClashDetector.collect(compileGraph.get(), "compile", vendor) +
             VendorClashDetector.collect(runtimeGraph.get(), "runtime", vendor)
 
@@ -368,6 +379,9 @@ internal object VendorClasspathChecks {
                         )
                     }
                     scope.set("${project.displayName} (source set '${sourceSet.name}')")
+                    if (ctx.distributions.all { it.index != null }) {
+                        indexedCoordinates.set(ctx.distributions.flatMap { requireNotNull(it.index).coordinates }.distinct())
+                    }
                     vendorRoots.from(ctx.distributions.map { it.vendorHomeDir })
                     okMarker.set(project.layout.buildDirectory.file("vendor/$taskName.ok"))
                 }

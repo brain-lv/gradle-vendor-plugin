@@ -8,6 +8,7 @@
 package lv.brain.gradle.distributor
 
 import groovy.json.JsonOutput
+import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.core.LicensePolicy
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
@@ -83,7 +84,7 @@ internal object VendorSbom {
                     mapOf("license" to if (id in LicensePolicy.SPDX_IDS) mapOf("id" to id) else mapOf("name" to name))
                 }
             }
-            if (module.identity in MAVEN_IDENTITIES) component["purl"] = "pkg:maven/${module.groupId}/${module.artifactId}@${module.version}"
+            if (!module.mavenExcluded && module.origin != GroupRule.VENDOR_PRIVATE && module.identity in MAVEN_IDENTITIES) component["purl"] = "pkg:maven/${module.groupId}/${module.artifactId}@${module.version}"
             component["properties"] = listOfNotNull(
                 mapOf("name" to "lv.brain.vendor:jar", "value" to module.jarRelativePath),
                 mapOf("name" to "lv.brain.vendor:identity", "value" to module.identity),

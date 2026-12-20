@@ -276,6 +276,7 @@ abstract class DslParityTest(dsl: Dsl) : PluginTestBase(dsl) {
         gradle(sdkDir, "generateVendorIvyRepo")
         createApp(listOf(Dep.Bundle("client"), Dep.Gav("org.lite:commons-lite:3.7")), localMavenRepo = true)
         Scripts.writeLocalMavenLite(appDir, "3.7")
+        File(appDir, "vendor.local.properties").appendText("\nvendor.alignVersions=false\n")
 
         val failed = gradleFails(appDir, "compileJava")
 

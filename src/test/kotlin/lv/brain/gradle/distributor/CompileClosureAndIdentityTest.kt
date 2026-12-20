@@ -7,6 +7,9 @@
 
 package lv.brain.gradle.distributor
 
+import lv.brain.gradle.consumer.VendorCatalog
+import lv.brain.gradle.consumer.VendorIndex
+import lv.brain.gradle.core.VendorModuleRef
 import lv.brain.gradle.core.GroupRule
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedDep
 import lv.brain.gradle.distributor.VendorIvyDependencyMapper.ResolvedModule
@@ -25,6 +28,28 @@ class CompileClosureAndIdentityTest {
 
     @TempDir
     lateinit var tmp: File
+
+    @Test
+    fun `bundle members are reused within a snapshot and refreshed for a new delivery`() {
+        fun module(group: String, name: String, dependency: String = "") {
+            val file = File(tmp, "ivy/$group/$name-1/ivy-1.xml")
+            file.parentFile.mkdirs()
+            val edge = if (dependency.isEmpty()) "" else """<dependency org="demo" name="$dependency" rev="1"/>"""
+            file.writeText("""<ivy-module><info organisation="$group" module="$name" revision="1"/><dependencies>$edge</dependencies></ivy-module>""")
+        }
+        module("demo.bundle", "client", "api")
+        module("demo.bundle", "server", "internal")
+        module("demo", "api", "helper")
+        module("demo", "helper", "api")
+        module("demo", "internal")
+        val index = VendorIndex(tmp, "1")
+        val client = VendorModuleRef("demo.bundle", "client", "1")
+        val first = index.members(client)
+        assertEquals(listOf("api", "helper"), first.map { it.artifact })
+        module("demo", "api", "internal")
+        org.junit.jupiter.api.Assertions.assertSame(first, index.members(client))
+        assertEquals(listOf("api", "internal"), VendorIndex(tmp, "1").members(client).map { it.artifact })
+    }
 
     private fun members(name: String, superName: String = "java/lang/Object", classAccess: Int = Opcodes.ACC_PUBLIC, vararg fields: Pair<Int, String>): ByteArray {
         val cw = ClassWriter(0)
@@ -73,6 +98,25 @@ class CompileClosureAndIdentityTest {
         dependsOn = deps.map { ResolvedDep(it, "g", it, "1") }, apiDependsOn = api?.map { ResolvedDep(it, "g", it, "1") },
         categories = listOf("client"), compile = compile
     )
+
+    @Test
+    fun `catalog aliases are deterministic for duplicate artifacts, multiple versions and reserved names`() {
+        val modules = listOf(
+            module("util", emptyList()),
+            module("util", emptyList()).copy(version = "2"),
+            module("util", emptyList()).copy(groupId = "other"),
+            module("commons-lang3", emptyList()),
+            module("class", emptyList()),
+            module("42", emptyList())
+        )
+        val refs = modules.map { VendorModuleRef(it.groupId, it.artifactId, it.version) }
+        val aliases = VendorCatalog.aliases(refs)
+        assertEquals(aliases, VendorCatalog.aliases(refs.reversed()))
+        assertEquals(
+            listOf("commonsLang3", "gUtilV1", "gUtilV2", "lib42", "libClass", "otherUtil"),
+            aliases.keys.toList()
+        )
+    }
 
     @Test
     fun `a bundle lists only the modules no other module of the bundle brings in`() {
@@ -141,6 +185,7 @@ class CompileClosureAndIdentityTest {
     @Test
     fun `artifactory urls are recognised`() {
         assertEquals("https://acme.jfrog.io/artifactory", IdentifyRepository.artifactoryBase("https://acme.jfrog.io/artifactory/maven-virtual/"))
+        assertEquals("https://artifactory.example.com/artifactory", IdentifyRepository.artifactoryBase("https://artifactory.example.com"))
         assertEquals(true, IdentifyRepository.isArtifactory("https://repo.acme.com/artifactory/libs"))
         assertEquals(true, IdentifyRepository.isArtifactory("https://acme.jfrog.io/libs"))
         assertEquals(false, IdentifyRepository.isArtifactory("https://repo.maven.apache.org/maven2"))

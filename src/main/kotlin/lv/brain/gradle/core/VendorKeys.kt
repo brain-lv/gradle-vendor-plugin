@@ -59,6 +59,7 @@ internal object VendorKeys {
     val ALL: List<VendorKey> = listOf(
         // both plugins
         VendorKey("vendor.version", B),
+        VendorKey("vendor.defaultsFile", B),
         VendorKey("vendor.gitExclude", B),
         VendorKey(STRICT, B),
         VendorKey(CHECKS_OFF, B),
@@ -97,6 +98,13 @@ internal object VendorKeys {
         VendorKey("vendor.publish.password", D, secret = true),
         VendorKey("vendor.diff.baseline", D),
         VendorKey("vendor.mavenCheck.url", D),
+        VendorKey("vendor.maven.exclude", D),
+        VendorKey("vendor.maven.excludeLicenses", D),
+        VendorKey("vendor.verify.repository", D),
+        VendorKey("vendor.verify.mode", D),
+        VendorKey("vendor.verify.allow", D),
+        VendorKey("vendor.verify.username", D, secret = true),
+        VendorKey("vendor.verify.password", D, secret = true),
         VendorKey("vendor.licenses.allow", D),
         VendorKey("vendor.licenses.deny", D),
         VendorKey("vendor.http.trustCerts", D),
@@ -105,6 +113,13 @@ internal object VendorKeys {
         // consumer
         VendorKey("vendor.url", C),
         VendorKey("vendor.distributions", C),
+        VendorKey("vendor.verify", C),
+        VendorKey("vendor.alignVersions", C),
+        VendorKey("vendor.alignment.mode", C),
+        VendorKey("vendor.alignment.downgrade", C),
+        VendorKey("vendor.alignment.exclude", C),
+        VendorKey("vendor.catalog", C),
+        VendorKey("vendor.allowHttp", C),
         VendorKey("vendor.sha256", C),
         VendorKey("vendor.signing.publicKey", C),
         VendorKey("vendor.localZip", C),
@@ -119,7 +134,7 @@ internal object VendorKeys {
 
     /** The keys a named consumer distribution takes as `vendor.<name>.<key>`. */
     val DISTRIBUTION_KEYS = listOf(
-        "version", "url", "sha256", "signing.publicKey", "localZip", "localDir", "authToken", "allowInsecureProtocol"
+        "version", "catalog", "url", "verify", "allowHttp", "sha256", "signing.publicKey", "localZip", "localDir", "authToken", "allowInsecureProtocol"
     )
 
     /** The key that [key] is, or `null` when no plugin knows it. Fixed keys win over prefixes. */

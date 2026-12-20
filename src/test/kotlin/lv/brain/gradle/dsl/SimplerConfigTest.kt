@@ -38,6 +38,62 @@ class SimplerConfigTest {
     }
 
     @Test
+    fun diagnosticWorkflow() {
+        createSdk("vendor.defaultsFile=company.properties", "vendor.slimJars=false", settingsBlock = """
+            vendorDistributor {
+                version.set("7.4.0")
+                group.set("org.sample")
+                jarGroup.set("org.sample.internal")
+                bundle("tools") { include("tools/**") }
+                libraries { match("api-*.jar") {
+                    group = "org.customer"
+                    license = "LicenseRef-Contract"
+                    privateLibrary = true
+                } }
+                checks { strict = false; denyLicenses("AGPL-*") }
+                dependencies { module("api") { dependsOn("unmatched") } }
+            }
+        """.trimIndent())
+        File(sdk, "company.properties").writeText("vendor.slimJars=true\nvendor.verify.mode=off\nvendor.licenses.deny=GPL-*\n")
+        val run = GradleEnv.build(sdk, "vendorDoctor", "vendorExplain", "--jar=api", "vendorConfig", "--configuration-cache", "--offline")
+        for (expected in listOf("org.customer:api:1.0", "LicenseRef-Contract", "vendor-private", "Depends on", "shared defaults", "SDK 7.4.0")) {
+            assertTrue(expected in run.output, run.output)
+        }
+        assertTrue(File(sdk, "build/vendor/vendor.properties.suggested").isFile)
+        val html = File(sdk, "build/reports/vendor/index.html").readText()
+        assertTrue("Explore dependencies" in html && "data-edge" in html)
+        GradleEnv.build(sdk, "writeVendorLock", "--offline")
+        val lock = File(sdk, "vendor.lock.json")
+        val initial = lock.readText()
+        assertTrue("\"slim\": false" in initial && "org.customer:api:1.0" in initial, initial)
+        repeat(2) { GradleEnv.build(sdk, "checkVendorLock", "--configuration-cache", "--offline") }
+        SyntheticJars.write(File(sdk, "vendor/client/lib/api-1.0.jar"), mapOf("com/acme/B.class" to SyntheticJars.clazz("com/acme/B")))
+        val rejected = GradleEnv.buildAndFail(sdk, "packageVendorDistribution", "--offline")
+        assertTrue("Vendor lock differs" in rejected.output, rejected.output)
+        assertEquals(initial, lock.readText())
+        GradleEnv.build(sdk, "writeVendorLock", "checkVendorLock", "--offline")
+        assertFalse(initial == lock.readText())
+    }
+
+    @Test
+    fun groovyOverrides() {
+        createSdk("vendor.group=org.demo", "vendor.jarGroup=org.demo.sdk")
+        File(sdk, "settings.gradle.kts").delete()
+        File(sdk, "settings.gradle").writeText("""
+            plugins { id 'lv.brain.vendor-distributor' }
+            vendorDistributor {
+                version.set('7.4.0')
+                bundle('tools') { include('tools/**') }
+                libraries { match('api-*.jar') { group = 'org.customer'; privateLibrary = true } }
+                checks { strict = false; denyLicenses('AGPL-*') }
+                dependencies { module('api') { dependsOn('unmatched') } }
+            }
+        """.trimIndent())
+        val result = GradleEnv.build(sdk, "vendorExplain", "--jar=api-1.0.jar", "--offline")
+        assertTrue("org.customer:api:1.0" in result.output && "Depends on" in result.output, result.output)
+    }
+
+    @Test
     fun `a typo is named and a jar of no category is reported`() {
         createSdk("vendor.compilePackage=com.acme", "vendor.zip=both")
 
@@ -188,6 +244,12 @@ class SimplerConfigTest {
         )
         File(sdk, "vendor.local.properties").writeText("vendor.slimJars=true\n")
 
+        repeat(2) {
+            val one = GradleEnv.build(sdk, "vendorConfig", "--key=compileVisibility", "-Pvendor.compileVisibility=private", "--configuration-cache").output
+            assertTrue("vendor.compileVisibility = public" in one && "typed setting" in one, one)
+        }
+        val category = GradleEnv.build(sdk, "vendorConfig", "--key=category.client").output
+        assertTrue("vendor.local.properties" in category && "-Pvendor.category.client" !in category, category)
         val output = GradleEnv.build(sdk, "vendorConfig", "-Pvendor.zip=both", "-Dvendor.strict=true").output
 
         fun line(key: String) = output.lines().firstOrNull { it.trim().startsWith("$key ") }.orEmpty()

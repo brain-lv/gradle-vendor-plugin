@@ -1,8 +1,14 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -21,17 +27,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        java: [17, 21]
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      SONAR_ANALYSIS: ${{ matrix.os == 'ubuntu-latest' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -39,34 +42,24 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up JDK 21 for TestKit
+        if: matrix.java == 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Verify license headers and run tests
-        run: ./gradlew check --stacktrace
-
-      - name: Cache SonarCloud packages
-        if: env.SONAR_ANALYSIS == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
-
-      - name: Sign in to SonarCloud
-        if: env.SONAR_ANALYSIS == 'true'
-        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
-        id: sonar-auth
-
-      - name: Coverage and SonarCloud analysis
-        if: env.SONAR_ANALYSIS == 'true'
-        run: ./gradlew jacocoTestReport jacocoTestKitReport sonar --stacktrace
+        run: bash .github/gradle-check.sh check -PintegrationJava=${{ matrix.java }} --stacktrace
 
       - name: Upload test and coverage reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reports-${{ matrix.os }}
+          name: reports-${{ matrix.os }}-jdk${{ matrix.java }}
           path: |
             build/reports/tests/
             build/reports/jacoco/
@@ -93,7 +86,46 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Build the sample vendor distribution
-        run: ./gradlew -p samples/vendor-sdk packageVendorDistribution verifyVendorAgainstMaven --warning-mode=fail --stacktrace
+        run: bash .github/gradle-check.sh -p samples/vendor-sdk packageVendorDistribution verifyVendorAgainstMaven --warning-mode=fail --stacktrace
 
       - name: Build and run the sample application
-        run: ./gradlew -p samples/vendor-app run checkVendorClasspaths --warning-mode=fail --stacktrace
+        run: bash .github/gradle-check.sh -p samples/vendor-app run checkVendorClasspaths --warning-mode=fail --stacktrace
+
+  sonar:
+    needs: build
+    if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Generate coverage inputs in this checkout
+        run: bash .github/gradle-check.sh check
+      - name: Cache SonarCloud packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: Sign in to SonarCloud
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
+        id: sonar-auth
+
+      - name: Coverage and SonarCloud analysis
+        run: ./gradlew jacocoTestReport jacocoTestKitReport sonar --stacktrace

@@ -1,0 +1,71 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+#
+name: Pages
+on:
+  workflow_call:
+    inputs:
+      release_ref:
+        type: string
+        required: true
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches-ignore: ['main', 'docs/**']
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Check documentation revision, version, properties, examples and site
+        run: |
+          bash .github/gradle-check.sh docsCheck
+          echo "Documentation for $(cat build/site-version.txt)" >> "$GITHUB_STEP_SUMMARY"
+          grep '^documentationCommit=' gradle/version.properties >> "$GITHUB_STEP_SUMMARY"
+      - name: Confirm all four plugins and the implementation JAR are downloadable
+        if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (inputs.release_ref != '' && (github.event_name == 'release' || github.event.pull_request.merged == true))
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          version=$(cat build/site-version.txt)
+          for attempt in {1..21}; do
+            if ./gradlew -p samples/plugin-access-check checkPluginAccess --refresh-dependencies "-PpluginVersion=$version"; then
+              exit 0
+            fi
+            if (( attempt < 21 )); then
+              echo "Waiting for Plugin Portal version $version ($attempt/21)"
+              sleep 60
+            fi
+          done
+          echo "::error::Could not verify $version. Previous site retained. Rerun Pages on main after publication."
+          exit 1
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: build/pages
+  deploy:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (inputs.release_ref != '' && (github.event_name == 'release' || github.event.pull_request.merged == true))
+    needs: build
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

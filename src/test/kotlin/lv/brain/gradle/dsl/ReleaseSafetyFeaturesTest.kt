@@ -54,6 +54,43 @@ class ReleaseSafetyFeaturesTest {
         return app
     }
 
+    @Test
+    fun `rejects insecure transport and missing pins before resolution`() {
+        val app = app("vendor.version=1\nvendor.url=https://example.invalid/sdk.zip\n", "")
+        val missing = GradleEnv.buildAndFail(app, "help").output
+        listOf("https://example.invalid/sdk.zip", "vendor.sha256", "vendor.signing.publicKey", "vendor.verify=false", "#missing-pin").forEach {
+            assertTrue(it in missing, missing)
+        }
+        File(app, "vendor.properties").writeText("vendor.version=1\nvendor.url=http://example.invalid/sdk.zip\n")
+        val http = GradleEnv.buildAndFail(app, "help").output
+        assertTrue("Unsafe ZIP transport" in http && "vendor.allowHttp=true" in http && "#http-transport" in http, http)
+        File(app, "vendor.properties").appendText("vendor.verify=false\n")
+        assertTrue("Unsafe ZIP transport" in GradleEnv.buildAndFail(app, "help").output)
+        File(app, "vendor.properties").writeText("vendor.version=1\nvendor.url=http://example.invalid/sdk.zip\nvendor.allowHttp=true\n")
+        assertTrue("Unverified ZIP" in GradleEnv.buildAndFail(app, "help").output)
+    }
+
+    @Test
+    fun `HTTP permits transport only and a pin is mandatory even after opting out of the requirement`() {
+        val sdk = File(tmp, "sdk")
+        createSdk(sdk, "acme")
+        GradleEnv.build(sdk, "packageVendorDistribution")
+        val zip = File(sdk, "build/distributions/vendor-sdk-2026.1.0.zip")
+        val pin = File(zip.path + ".sha256").readText().substringBefore(' ')
+        ZipServer(zip, "/dist/vendor-sdk-2026.1.0.zip").use { server ->
+            val base = "vendor.version=2026.1.0\nvendor.cacheMode=project\nvendor.allowHttp=true\nvendor.url=${server.urlPattern}\n"
+            val app = app(base + "vendor.sha256=$pin\n", "implementation(vendor.bundle(\"core\"))")
+            val output = GradleEnv.build(app, "printClasspaths").output
+            assertTrue("HTTP exposes traffic" in output && "acme-1.0.jar" in output, output)
+            File(app, "vendor.properties").writeText(base + "vendor.verify=false\nvendor.sha256=${"0".repeat(64)}\n")
+            val rejected = GradleEnv.buildAndFail(app, "help").output
+            assertTrue("vendor.sha256 expects" in rejected && "was not unpacked" in rejected, rejected)
+            File(app, "vendor.properties").writeText(base + "vendor.verify=false\n")
+            val warnings = GradleEnv.build(app, "help").output
+            assertTrue("HTTP exposes traffic" in warnings && "missing ZIP pins permitted" in warnings, warnings)
+        }
+    }
+
     private fun publicKeyLine(sdk: File) =
         Base64.getEncoder().encodeToString(VendorSignature.der(File(sdk, "build/vendor-signing/vendor-signing.pub").readText()))
 
@@ -76,7 +113,8 @@ class ReleaseSafetyFeaturesTest {
         File(app, ".vendor").deleteRecursively()
         File(app, "vendor.properties").writeText("${local}vendor.signing.publicKey=$other\n")
         val rejected = GradleEnv.buildAndFail(app, "printClasspaths").output
-        assertTrue("does not match vendor.signing.publicKey" in rejected, rejected)
+        assertTrue("does not match vendor.signing.publicKey" in rejected && "#bad-signature" in rejected, rejected)
+        assertTrue(!File(app, ".vendor/2026.1.0/ivy").exists())
     }
 
     @Test
@@ -90,10 +128,11 @@ class ReleaseSafetyFeaturesTest {
 
         ZipServer(zip, "/dist/vendor-sdk-2026.1.0.zip").use { server ->
             val app = app(
-                "vendor.version=2026.1.0\nvendor.cacheMode=project\nvendor.url=${server.urlPattern}\nvendor.signing.publicKey=${publicKeyLine(sdk)}\n",
+                "vendor.version=2026.1.0\nvendor.cacheMode=project\nvendor.allowHttp=true\nvendor.url=${server.urlPattern}\nvendor.signing.publicKey=${publicKeyLine(sdk)}\n",
                 "implementation(vendor.bundle(\"core\"))"
             )
             val output = GradleEnv.build(app, "printClasspaths").output
+            assertTrue("HTTP exposes traffic" in output && "missing ZIP pins permitted" !in output, output)
 
             assertEquals(listOf("acme-1.0.jar"), classpath(output, "RUNTIME"), output)
             assertTrue(server.requests.any { it.endsWith(".zip.sig") }, "${server.requests}")

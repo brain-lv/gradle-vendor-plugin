@@ -213,12 +213,15 @@ internal class VendorJarChecks(
                 "classCount" to m.classes.size,
                 "classes" to m.classes.take(EdgeEvidence.MAX_EXAMPLES).map { it.replace('/', '.') },
                 "usedBy" to m.usedBy.toList(),
+                "classesByModule" to m.classesByModule.mapValues { (_, names) -> names.map { it.replace('/', '.') } },
                 "openSourceOnly" to openSourceOnly(m)
             )
         }
     }
 
-    internal class MissingPackage(val classes: TreeSet<String> = TreeSet(), val usedBy: TreeSet<String> = TreeSet())
+    internal class MissingPackage(val classes: TreeSet<String> = TreeSet(), val usedBy: TreeSet<String> = TreeSet()) {
+        val classesByModule = sortedMapOf<String, TreeSet<String>>()
+    }
 
     private fun collectMissing(classExcludes: ClassExcludes, referencesOf: (JarMetadata) -> RawReferences): TreeMap<String, MissingPackage> {
         val defined = inventory.flatMapTo(HashSet()) { it.definedClasses }
@@ -232,6 +235,7 @@ internal class VendorJarChecks(
                     val entry = byPackage.getOrPut(pkg) { MissingPackage() }
                     entry.classes += target
                     entry.usedBy += meta.moduleId
+                    entry.classesByModule.getOrPut(meta.moduleId) { TreeSet() }.add(target)
                 }
             }
         }
@@ -279,7 +283,8 @@ internal class VendorJarChecks(
                     "do not accept:\n" + violations.joinToString("\n") { meta ->
                         "  ${meta.file.name} (${meta.groupId}:${meta.artifactId}:${meta.version}): " +
                             meta.licenses.joinToString { "$it [${LicensePolicy.normalize(it)}]" }
-                    } + "\nRemove the jars, accept the licence in vendor.licenses.allow, or mark the vendor's own code vendor-private."
+                    } + "\nShipping these jars would violate the configured policy. Replace them with approved versions " +
+                    "and run ./gradlew resolveVendorModules. https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#licence-denied"
             )
         }
         return linkedMapOf(

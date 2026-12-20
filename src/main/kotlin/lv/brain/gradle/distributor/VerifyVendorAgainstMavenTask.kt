@@ -11,12 +11,16 @@ import lv.brain.gradle.core.VendorProblems
 import org.gradle.api.problems.Problems
 import javax.inject.Inject
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.io.File
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.Base64
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import lv.brain.gradle.core.GroupRule
@@ -47,9 +51,8 @@ import org.w3c.dom.Element
  *
  * It looks up the jars that can be public: those marked `open-source` or `vendor-public` in their `vendor.rule.<n>`, and
  * jars without a rule that carry their own Maven metadata. Jars marked `vendor-private` and jars named only by their file
- * are never looked up. For each it compares `<group>:<name>:<version>` and the jar's hash with the published one: `match`, `differs` (the vendor ships a changed copy), `not found` (the
- * coordinates are wrong, or it is not a public library) or `error`. For each match it also compares the published
- * `pom.xml` with the dependencies the plugin found. The report is written to `build/reports/vendor-maven-check/`.
+ * are never looked up. Changed archives are compared entry by entry before applying expiring approvals.
+ * For matching originals it also compares the published `pom.xml` with the dependencies the plugin found. The report is written to `build/reports/vendor-maven-check/`.
  */
 @DisableCachingByDefault(because = "Asks a remote repository")
 abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
@@ -103,7 +106,18 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
     @get:OutputDirectory
     abstract val reportDir: DirectoryProperty
 
+    @get:Input abstract val distributionVersion: Property<String>
+    @get:Input abstract val mode: Property<String>
+    @get:Input abstract val offline: Property<Boolean>
+    @get:Internal abstract val username: Property<String>
+    @get:Internal abstract val password: Property<String>
+    @get:Input abstract val allowances: Property<String>
+
     init {
+        distributionVersion.convention("unknown")
+        mode.convention("warn")
+        offline.convention(false)
+        allowances.convention("")
         repositoryUrl.convention(MAVEN_CENTRAL)
         failOn.convention(emptyList())
         licenseAllow.convention(emptyList())
@@ -116,13 +130,22 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
     fun verify() {
         val modules = VendorIvyDependencyMapper.loadGraph(dependencyGraphFile.get().asFile)
         val root = vendorDir.get().asFile
-        val repository = VendorMavenLookup(repositoryUrl.get(), cacheDir.orNull?.asFile) { http.client(Duration.ofSeconds(20)) }
+        val policy = mode.get()
+        require(policy in setOf("warn", "strict", "off")) { "Set vendor.verify.mode=warn, strict or off. $MAVEN_HELP" }
+        val rules = Modification.parse(allowances.get())
+        val auth = username.orNull?.takeIf { policy != "off" }?.let {
+            require(password.isPresent) { "Set VENDOR_VERIFY_PASSWORD for the repository username. $MAVEN_HELP" }
+            "Basic " + Base64.getEncoder().encodeToString("$it:${password.get()}".toByteArray())
+        }
+        val repository = VendorMavenLookup(repositoryUrl.get(), cacheDir.orNull?.asFile, offline.get(), auth) {
+            VendorHttp.client(Duration.ofSeconds(20), http.trustCertificates.files.toList(), http.trustStorePassword.orNull, auth != null)
+        }
         val bases = listOfNotNull(defaultGroup.get(), jarGroup.orNull).distinct()
-        val (candidates, skipped) = modules.partition { isPublic(it, bases) }
+        val (candidates, skipped) = modules.partition { policy != "off" && isPublic(it, bases) }
 
         val executor = Executors.newFixedThreadPool(8)
         val results = try {
-            executor.invokeAll(candidates.map { module -> Callable { check(module, File(root, module.jarRelativePath), repository) } }).map { it.get() }
+            executor.invokeAll(candidates.map { module -> Callable { check(module, File(root, module.jarRelativePath), repository, rules) } }).map { it.get() }
         } finally {
             executor.shutdownNow()
         }
@@ -136,11 +159,11 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
         val out = reportDir.get().asFile.apply { mkdirs() }
         val reportText = File(out, "report.txt")
         val report = linkedMapOf(
-            "repository" to repository.base,
+            "repository" to repository.base, "mode" to policy,
             "jars" to results.sortedBy { it.module.moduleId }.map {
                 linkedMapOf(
                     "module" to it.module.moduleId, "coordinates" to it.coordinates, "status" to it.status, "detail" to it.detail,
-                    "publishedLicenses" to it.publishedLicenses
+                    "publishedLicenses" to it.publishedLicenses, "expected" to it.expected, "actualSha256" to it.actual, "summary" to it.summary
                 )
             },
             "skipped" to skipped.map { it.moduleId }.sorted(),
@@ -148,52 +171,78 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
             "licenses" to licenseFindings
         )
         File(out, "report.json").writeText(JsonOutput.prettyPrint(JsonOutput.toJson(report)) + "\n")
-        reportText.writeText(text(repository.base, results, skipped, dependencyFindings))
+        reportText.writeText("Verification mode: $policy\n" + text(repository.base, results, skipped, dependencyFindings))
 
         val counts = results.groupingBy { it.status }.eachCount()
         val missingCount = dependencyFindings.sumOf { (it["missing"] as List<*>).size }
         logger.lifecycle(
             "Vendor Maven check against {}: {} jar(s) checked: {} match, {} differ, {} not found, {} error(s); {} skipped " +
-                "(vendor-private, or not known to be public); {} published dependency(ies) the graph does not reach. Report: {}",
+                "(excluded, vendor-private, or not known to be public); {} published dependency(ies) the graph does not reach. Report: {}",
             repository.base, results.size, counts[MATCH] ?: 0, counts[DIFFERS] ?: 0, counts[NOT_FOUND] ?: 0, counts[ERROR] ?: 0,
             skipped.size, missingCount, reportText
         )
-        results.filter { it.status == DIFFERS }.forEach {
-            logger.warn("Vendor Maven check: {} ({}) is not the published jar: {}", it.module.jarRelativePath, it.coordinates, it.detail)
+        if (policy == "off") logger.lifecycle("Vendor Maven check disabled by configuration")
+        results.sortedBy { it.module.moduleId }.forEach {
+            val subject = "${it.module.jarRelativePath} (${it.coordinates})"
+            val finding = if (it.status == DIFFERS) "is not the published jar" else it.status
+            val message = "Vendor Maven check: $subject $finding at ${repository.base}. ${it.detail}"
+            if (it.status in setOf(DIFFERS, ERROR, "repackaged")) logger.warn(message) else logger.info(message)
         }
 
-        val failures = MavenCheckFindings.failures(failOn.get().map { it.trim().lowercase() }.toSet(), counts, missingCount, licenseFindings.size)
+        val gates = failOn.get().map { it.trim().lowercase() }.toMutableSet()
+        if (policy == "strict") gates.add("differs") else gates.remove("differs")
+        val failures = MavenCheckFindings.failures(gates, counts, missingCount, licenseFindings.size).toMutableList()
+        if (policy == "strict" && ERROR in counts) failures.add("${counts[ERROR]} jar(s) not verified")
+        // Strict failures prevent the downstream vendorReport task from running.
+        val failurePage = File(out, "failure.html")
+        if (failures.isEmpty()) failurePage.delete()
         if (failures.isNotEmpty()) {
+            @Suppress("UNCHECKED_CAST")
+            val graph = JsonSlurper().parse(dependencyGraphFile.get().asFile) as Map<String, Any?>
+            failurePage.writeText(VendorReport.render(graph, distributionVersion.get(), jarGroup.getOrElse(defaultGroup.get()), report))
             VendorProblems(problemsApi).fail(
                 "maven-check", "Vendor jars differ from Maven",
-                "Vendor Maven check failed (vendor.strict): ${failures.joinToString("; ")}. See $reportText",
-                "Replace the jars that differ with the published ones, or give them their own group with vendor.rule.<n>."
+                "Vendor Maven check failed (vendor.strict): ${failures.joinToString("; ")}. See $reportText and $failurePage",
+                "Investigate with the vendor. Legitimate rebuilds are possible. Check vendor.verify.repository and rerun verifyVendorAgainstMaven. $MAVEN_HELP"
             )
         }
     }
 
     private fun isPublic(module: ResolvedModule, bases: List<String>): Boolean {
+        if (module.mavenExcluded) return false
         if (bases.any { base -> module.groupId == base || module.groupId.startsWith("$base.") }) return false
         return when (module.origin) {
             in GroupRule.PUBLISHED_ORIGINS -> true
-            ORIGIN_UNKNOWN -> module.identity in VendorJarScanner.PUBLISHED_IDENTITIES
+            ORIGIN_UNKNOWN -> module.identity in VendorJarScanner.PUBLISHED_IDENTITIES || module.identity == VendorJarScanner.IDENTITY_REPOSITORY_NAME
             else -> false
         }
     }
 
-    private fun check(module: ResolvedModule, jar: File, repository: VendorMavenLookup): MavenResult {
-        val coordinates = "${module.groupId}:${module.artifactId}:${module.version}"
+    private fun check(module: ResolvedModule, jar: File, repository: VendorMavenLookup, rules: List<Modification>): MavenResult {
+        val coordinates = VendorSbom.ref(module)
+        val actual = VendorMavenLayout.digest(jar, "SHA-256")
         val path = "${module.groupId.replace('.', '/')}/${module.artifactId}/${module.version}/${module.artifactId}-${module.version}"
-        return try {
-            val published = repository.text("$path.jar.sha1")?.trim()?.substringBefore(' ')?.lowercase()
-                ?: return MavenResult(module, coordinates, NOT_FOUND, "no $path.jar in the repository")
-            val local = VendorMavenLayout.digest(jar, "SHA-1")
-            if (local != published) return MavenResult(module, coordinates, DIFFERS, "SHA-1 $local, published $published")
-            val pom = repository.text("$path.pom")
-            MavenResult(module, coordinates, MATCH, "SHA-1 $local", pom?.let(::pomDependencies), pom?.let(::pomLicenses).orEmpty())
+        val verdict = try {
+            repository.verdict(path, actual) { MavenArtifactComparison.compare(jar, "$path.jar", actual, repository) }
         } catch (e: Exception) {
-            MavenResult(module, coordinates, ERROR, e.message ?: e.javaClass.simpleName)
+            ArtifactVerdict(ERROR, "unavailable", if (repository.offline) "Offline or no valid cached result" else "Repository or artifact error (${e.javaClass.simpleName})")
+        }.approved(coordinates, actual, rules, LocalDate.now(ZoneOffset.UTC))
+        val action = when (verdict.status) {
+            DIFFERS -> "Investigate with the vendor before shipping. Rebuilds and backports may be legitimate. " +
+                "After review use vendor.verify.allow=$coordinates|$actual|reason|ticket|YYYY-MM-DD. $MAVEN_HELP"
+            ERROR -> "Check vendor.verify.repository and credentials, then run ./gradlew verifyVendorAgainstMaven online. $MAVEN_HELP"
+            NOT_FOUND -> "Check coordinates or confirm a vendor-only artifact."
+            "allowlisted" -> "Review the approved rebuild before expiry."
+            "repackaged" -> "Confirm the vendor repackaged the library. This can be legitimate."
+            else -> "Keep the approved artifact."
         }
+        val detail = "${verdict.summary}. Expected ${verdict.expected}, actual SHA-256 $actual. $action"
+        val pom = if (verdict.status == MATCH) runCatching { repository.text("$path.pom") }.getOrElse {
+            logger.warn("Vendor Maven check: published POM unavailable for $coordinates. Check vendor.verify.repository. $MAVEN_HELP")
+            null
+        } else null
+        return MavenResult(module, coordinates, verdict.status, detail, pom?.let(::pomDependencies), pom?.let(::pomLicenses).orEmpty(),
+            verdict.expected, actual, verdict.summary)
     }
 
     private fun pomLicenses(pom: String): List<String> {
@@ -225,14 +274,14 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
 
     private fun text(base: String, results: List<MavenResult>, skipped: List<ResolvedModule>, dependencies: List<Map<String, Any>>) = buildString {
         appendLine("Vendor jars compared with $base")
-        for (status in listOf(DIFFERS, NOT_FOUND, ERROR, MATCH)) {
+        for (status in listOf(DIFFERS, "repackaged", "allowlisted", NOT_FOUND, ERROR, MATCH)) {
             val list = results.filter { it.status == status }.sortedBy { it.module.moduleId }
             appendLine()
             appendLine("$status (${list.size}):")
             list.forEach { appendLine("  ${it.module.jarRelativePath}  ${it.coordinates}  ${it.detail}") }
         }
         appendLine()
-        appendLine("skipped (${skipped.size}, vendor-private, or not known to be public):")
+        appendLine("skipped (${skipped.size}, excluded, vendor-private, or not known to be public):")
         skipped.sortedBy { it.moduleId }.forEach { appendLine("  ${it.jarRelativePath}") }
         appendLine()
         appendLine("dependencies that differ from the published pom.xml (${dependencies.size}):")
@@ -249,7 +298,10 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
         val status: String,
         val detail: String,
         val publishedDependencies: Set<String>? = null,
-        val publishedLicenses: List<String> = emptyList()
+        val publishedLicenses: List<String> = emptyList(),
+        val expected: String = "",
+        val actual: String = "",
+        val summary: String = ""
     )
 
     companion object {
@@ -258,7 +310,7 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
         internal const val MATCH = "match"
         internal const val DIFFERS = "differs"
         internal const val NOT_FOUND = "not found"
-        internal const val ERROR = "error"
+        internal const val ERROR = "not verified"
     }
 }
 
@@ -270,6 +322,8 @@ abstract class VerifyVendorAgainstMavenTask : DefaultTask() {
 internal class VendorMavenLookup(
     url: String,
     private val cacheDir: File? = null,
+    val offline: Boolean = false,
+    private val auth: String? = null,
     private val clientFactory: () -> HttpClient = {
         HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).followRedirects(HttpClient.Redirect.NORMAL).build()
     }
@@ -277,6 +331,56 @@ internal class VendorMavenLookup(
     val base: String = url.trimEnd('/')
     private val client: HttpClient by lazy { clientFactory() }
     private val repositoryCache: File? = cacheDir?.let { File(it, IdentifyCache.fileName(base).removeSuffix(".properties")) }
+
+    init {
+        val uri = runCatching { URI(base) }.getOrNull()
+        require(uri != null && uri.userInfo == null && uri.query == null && uri.fragment == null &&
+            (uri.scheme == "file" || uri.host != null && (uri.scheme == "https" || uri.scheme == "http" &&
+                (auth == null || uri.host in setOf("localhost", "127.0.0.1"))))
+        ) { "Use vendor.verify.repository=https://repo.maven.apache.org/maven2 without embedded credentials. $MAVEN_HELP" }
+    }
+
+    fun verdict(path: String, actual: String, compute: () -> ArtifactVerdict): ArtifactVerdict {
+        require(path.matches(Regex("[a-zA-Z0-9._+/-]+")) && path.split('/').none { it in setOf("", ".", "..") })
+        val file = repositoryCache?.takeIf { !base.startsWith("file:") && "SNAPSHOT" !in path }
+            ?.let { File(it, "verdicts/$path/$actual.json") }
+        if (file != null && file.isFile) {
+            val value = JsonSlurper().parse(file) as Map<*, *>
+            return ArtifactVerdict(value["status"] as String, value["expected"] as String, value["summary"] as String)
+        }
+        check(!offline || base.startsWith("file:"))
+        val result = compute()
+        if (file != null && result.status != "not found") {
+            file.parentFile.mkdirs()
+            val temp = File.createTempFile("verdict", ".tmp", file.parentFile)
+            temp.writeText(JsonOutput.toJson(mapOf("status" to result.status, "expected" to result.expected, "summary" to result.summary)))
+            if (!temp.renameTo(file)) temp.delete()
+        }
+        return result
+    }
+
+    private fun request(uri: URI): HttpRequest {
+        check(!offline)
+        return HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60)).apply {
+            auth?.let { header("Authorization", it) }
+        }.GET().build()
+    }
+
+    fun download(path: String, output: File): Boolean {
+        val uri = URI("$base/$path")
+        if (uri.scheme == "file") {
+            val source = File(uri)
+            if (!source.isFile) return false
+            source.copyTo(output, overwrite = true)
+            return true
+        }
+        val response = VendorHttp.send(client, request(uri), HttpResponse.BodyHandlers.ofFile(output.toPath()))
+        return when (response.statusCode()) {
+            200 -> true
+            404 -> false
+            else -> error("HTTP ${response.statusCode()}")
+        }
+    }
 
     fun text(path: String): String? {
         val uri = URI("$base/$path")
@@ -286,7 +390,7 @@ internal class VendorMavenLookup(
         return fetch(uri)?.also { body ->
             if (cached != null) {
                 cached.parentFile.mkdirs()
-                val temp = File(cached.parentFile, "${cached.name}.${ProcessHandle.current().pid()}.tmp")
+                val temp = File.createTempFile("maven", ".tmp", cached.parentFile)
                 temp.writeText(body)
                 if (!temp.renameTo(cached)) temp.delete()
             }
@@ -296,7 +400,7 @@ internal class VendorMavenLookup(
     private fun fetch(uri: URI): String? {
         val response = VendorHttp.send(
             client,
-            HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60)).GET().build(),
+            request(uri),
             HttpResponse.BodyHandlers.ofString()
         )
         return when (response.statusCode()) {

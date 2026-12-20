@@ -97,6 +97,8 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
             scannedCategories.set(project.provider { ext.scannedCategories() })
             groupRules.set(project.provider { ext.vendorConfig.groupRules })
+            mavenExclude.set(project.provider { ext.vendorConfig.mavenExclude })
+            mavenExcludeLicenses.set(project.provider { ext.vendorConfig.mavenExcludeLicenses })
             repositoryUrl.set(project.provider { ext.vendorConfig.identifyUrl ?: IdentifyRepository.MAVEN_CENTRAL_SEARCH })
             username.set(project.provider { ext.vendorConfig.identifyUsername })
             password.set(
@@ -114,10 +116,13 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             group = "vendor"
             description = "Selects vendor JARs by the category includes and resolves the dependencies between them."
             this.vendorDir.set(vendorDir)
+            strictDuplicates.set(project.provider { ext.vendorConfig.strict })
             defaultOrg.set(project.provider { ext.vendorConfig.jarGroup })
             defaultVersion.set(project.provider { ext.vendorConfig.version })
             categoryRules.set(project.provider { ext.vendorConfig.categoryRules })
             groupRules.set(project.provider { ext.vendorConfig.groupRules })
+            mavenExclude.set(project.provider { ext.vendorConfig.mavenExclude })
+            mavenExcludeLicenses.set(project.provider { ext.vendorConfig.mavenExcludeLicenses })
             compilePackages.set(project.provider { ext.vendorConfig.compilePackages })
             compileVisibility.set(project.provider { ext.vendorConfig.compileVisibility })
             jvmVersion.set(project.provider { ext.vendorConfig.jvmVersion })
@@ -215,7 +220,7 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             configureHttp(http, project, ext)
         }
 
-        project.tasks.register("verifyVendorAgainstMaven", VerifyVendorAgainstMavenTask::class.java) {
+        val verification = project.tasks.register("verifyVendorAgainstMaven", VerifyVendorAgainstMavenTask::class.java) {
             group = "vendor"
             description = "Checks the vendor jars and their dependencies against a Maven repository (Maven Central by default)."
             dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
@@ -223,6 +228,12 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             repositoryUrl.set(project.provider { ext.vendorConfig.mavenCheckUrl })
             defaultGroup.set(project.provider { ext.vendorConfig.group })
             jarGroup.set(project.provider { ext.vendorConfig.jarGroup })
+            distributionVersion.set(project.provider { ext.vendorConfig.version })
+            mode.set(project.provider { ext.vendorConfig.verificationMode })
+            allowances.set(project.provider { ext.vendorConfig.verificationAllow })
+            offline.set(project.gradle.startParameter.isOffline)
+            username.set(project.providers.gradleProperty("vendor.verify.username").orElse(project.providers.environmentVariable("VENDOR_VERIFY_USERNAME")))
+            password.set(project.providers.gradleProperty("vendor.verify.password").orElse(project.providers.environmentVariable("VENDOR_VERIFY_PASSWORD")))
             failOn.set(project.provider { ext.vendorConfig.mavenCheckFailOn })
             licenseAllow.set(project.provider { ext.vendorConfig.licensesAllow })
             licenseDeny.set(project.provider { ext.vendorConfig.licensesDeny })
@@ -231,21 +242,68 @@ class VendorDistributorProjectPlugin : Plugin<Project> {
             configureHttp(http, project, ext)
         }
 
+        project.tasks.withType(PackageVendorZipTask::class.java).configureEach { dependsOn(verification) }
+        project.tasks.named("vendorReport", GenerateVendorReportTask::class.java) {
+            verificationFile.set(verification.flatMap { it.reportDir.file("report.json") })
+        }
+
+        val verificationTask = verification
+        val lock = project.layout.projectDirectory.file("vendor.lock.json")
+        for (taskName in listOf("vendorDoctor", "vendorExplain", "writeVendorLock", "checkVendorLock")) {
+            project.tasks.register(taskName, VendorReviewTask::class.java) {
+                group = "vendor"
+                graph.set(resolve.flatMap { it.dependencyGraphFile })
+                lockFile.set(lock)
+                sdkVersion.set(project.provider { ext.vendorConfig.version })
+                bundleGroup.set(project.provider { ext.vendorConfig.group })
+                slim.set(project.provider { ext.vendorConfig.slimJars })
+                description = when (taskName) {
+                    "vendorExplain" -> "Show identity, classpath and dependency evidence for --jar=<name>."
+                    "writeVendorLock" -> "Write reviewed SDK decisions to vendor.lock.json."
+                    "checkVendorLock" -> "Compare SDK decisions with vendor.lock.json."
+                    else -> "Run delivery checks and suggest settings for the current SDK."
+                }
+                if (taskName == "vendorDoctor") {
+                    dependsOn("vendorReport", INIT_TASK)
+                    this.verification.set(verificationTask.flatMap { it.reportDir.file("report.json") })
+                }
+                if (taskName != "writeVendorLock") mustRunAfter("writeVendorLock")
+            }
+        }
+        if (lock.asFile.exists()) {
+            project.tasks.withType(PackageVendorZipTask::class.java).configureEach { dependsOn("checkVendorLock") }
+        }
+
         project.tasks.register("generateVendorSigningKey", GenerateVendorSigningKeyTask::class.java) {
             group = "vendor"
             description = "Creates an Ed25519 key pair for signing the distribution (build/vendor-signing)."
             outputDir.set(project.layout.buildDirectory.dir("vendor-signing"))
         }
 
-        project.tasks.register("diffVendorDistribution", DiffVendorDistributionTask::class.java) {
-            group = "vendor"
-            description = "Compares the distribution with an earlier one (--baseline=<zip>); report in build/reports/vendor-diff."
-            this.vendorDir.set(vendorDir)
-            scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
-            scannedCategories.set(project.provider { ext.scannedCategories() })
-            dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
-            baseline.convention(project.layout.file(project.provider { ext.vendorConfig.diffBaseline }))
-            reportDir.set(project.layout.buildDirectory.dir("reports/vendor-diff"))
+        for (taskName in listOf("diffVendorDistribution", "checkVendorCompatibility", "simulateVendorUpgrade")) {
+            project.tasks.register(taskName, DiffVendorDistributionTask::class.java) {
+                val directory = project.layout.projectDirectory
+                project.providers.gradleProperty("vendor.extensions").orNull?.let { path ->
+                    val target = directory.file(path).asFile
+                    if (target.isDirectory) extensionsToCheck.from(project.fileTree(target) { include("**/*.jar") })
+                    else extensionsToCheck.from(target)
+                }
+                patchReport.set(project.providers.gradleProperty("vendor.patchReport").map { directory.file(it) })
+                failOnImpact.set(project.providers.gradleProperty("vendor.failOnImpact").map { it.toBooleanStrict() }.orElse(false))
+                group = "vendor"
+                description = "Compares the distribution with an earlier one (--baseline=<zip>); checks extension references when supplied."
+                this.vendorDir.set(vendorDir)
+                scanExcludes.set(project.provider { ext.vendorConfig.scanExcludes })
+                scannedCategories.set(project.provider { ext.scannedCategories() })
+                dependencyGraphFile.set(resolve.flatMap { it.dependencyGraphFile })
+                baseline.convention(project.layout.file(project.provider { ext.vendorConfig.diffBaseline }))
+                val folder = when (taskName) {
+                    "simulateVendorUpgrade" -> "vendor-upgrade"
+                    "checkVendorCompatibility" -> "vendor-compatibility"
+                    else -> "vendor-diff"
+                }
+                reportDir.set(project.layout.buildDirectory.dir("reports/$folder"))
+            }
         }
     }
 

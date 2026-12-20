@@ -100,6 +100,7 @@ class VendorClashDetectorTest {
         assertTrue("org.lite:commons-lite" in message, message)
         assertTrue("3.8" in message && "3.12" in message, message)
         assertTrue("project :app asks for 3.12" in message, message)
+        assertTrue("./gradlew verifyVendorClasspath" in message && "#version-clash" in message, message)
         assertTrue("vendor.clashIgnore" in message && "vendor.clashCheck=false" in message, message)
     }
 

@@ -38,6 +38,7 @@ import javax.inject.Inject
 internal data class VendorDistributionContext(
     val config: ConsumerVendorConfig,
     val vendorHomeDir: File,
+    val index: VendorIndex?,
     val onlyModules: List<String>? = null
 ) {
     val layout: VendorLayout by lazy { VendorLayout.read(vendorHomeDir) }
@@ -81,7 +82,7 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             File(settings.gradle.gradleUserHomeDir, "caches/vendor-sdk")
         }
 
-        val roots = configs.map { config ->
+        val destinations = configs.map { config ->
             val archiveName = config.localZipOverride?.name
                 ?: config.distributionUrl?.replace("{version}", config.version)?.substringBefore('?')?.substringAfterLast('/')
             val variant = if (archiveName?.endsWith("-slim.zip", ignoreCase = true) == true) "-slim" else ""
@@ -89,26 +90,60 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             config to (config.localVendorDirOverride ?: File(folder, config.version + variant))
         }
 
-        for ((config, root) in roots) {
+        val roots = destinations.map { (config, root) ->
             val remoteZipUrl = if (config.localVendorDirOverride == null && config.localZipOverride == null) {
                 val prefix = config.name?.let { "vendor.$it." } ?: "vendor."
                 val rawUrl = config.distributionUrl
                     ?: error("Either '${prefix}url', '${prefix}localZip', or '${prefix}localDir' must be configured.")
-                URI(rawUrl.replace("{version}", config.version))
+                val uri = URI(rawUrl.replace("{version}", config.version))
+                val display = URI(uri.scheme, null, uri.host, uri.port, uri.path, null, null)
+                val http = uri.scheme.equals("http", true)
+                require(uri.scheme.equals("https", true) || (http && config.allowInsecureProtocol)) {
+                    "Unsafe ZIP transport for $display. HTTP exposes traffic. Use HTTPS or, for isolated tests, " +
+                        "set ${prefix}allowHttp=true and remove ${prefix}allowInsecureProtocol=false. " +
+                        "https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#http-transport"
+                }
+                require(!config.verify || config.sha256 != null || config.signingPublicKey != null) {
+                    "Unverified ZIP $display could inject code. Set ${prefix}sha256=<64 hex digits> or ${prefix}signing.publicKey=<public key> " +
+                        "in vendor.properties, or explicitly opt out with ${prefix}verify=false. " +
+                        "https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#missing-pin"
+                }
+                if (http) logger.warn("Vendor: HTTP exposes traffic for $display (${prefix}allowHttp=true)")
+                if (!config.verify) {
+                    logger.warn("Vendor: missing ZIP pins permitted for $display (${prefix}verify=false). Configured checks still apply.")
+                }
+                uri
             } else null
             if (remoteZipUrl != null) settings.buildscript.repositories.addVendorArchiveRepositories(config, remoteZipUrl)
-            ensureUnpacked(settings, config, root)
+            config to ensureUnpacked(settings, config, root)
         }
 
-        val onlyModules = if (roots.size > 1) VendorDistributionOverlap.check(roots) else null
+        val indexes = roots.map { (config, root) ->
+            if (roots.size > 1 || config.alignVersions || config.catalog != null) VendorIndex(root, config.version) else null
+        }
+        val onlyModules = if (roots.size > 1) VendorDistributionOverlap.check(roots, indexes.requireNoNulls()) else null
         val contexts = roots.mapIndexed { index, (config, root) ->
-            VendorDistributionContext(config.copy(authToken = null), root, onlyModules?.get(index))
+            VendorDistributionContext(config.copy(authToken = null), root, indexes[index], onlyModules?.get(index))
         }
         val context = ResolvedVendorContext(contexts)
         settings.gradle.extensions.extraProperties.set(VENDOR_CONTEXT_KEY, context)
 
         registerVendorPlugins(settings, contexts)
         settings.dependencyResolutionManagement {
+            contexts.forEach { distribution ->
+                distribution.config.catalog?.let { name ->
+                    require(name !in versionCatalogs.names) {
+                        "Version catalog '$name' already exists. Set vendor.catalog to a unique name for each distribution."
+                    }
+                    val aliases = VendorCatalog.entries(distribution)
+                    versionCatalogs.create(name) {
+                        aliases.forEach { (key, module) ->
+                            version(key) { strictly(module.version) }
+                            library(key, module.group, module.artifact).versionRef(key)
+                        }
+                    }
+                }
+            }
             repositories {
                 contexts.forEach { addVendorIvyRepository(it.repositoryName, it.vendorHomeDir, it.onlyModules) }
             }
@@ -118,7 +153,7 @@ class VendorConsumerSettingsPlugin @Inject constructor(
             "lv.brain.vendor-consumer", checkNotNull(source),
             contexts.map { "Distribution ${it.config.displayName}: ${it.vendorHomeDir}" }
         )
-        val prepare = PrepareConsumerProject(context, report)
+        val prepare = PrepareConsumerProject(context, report, VendorConfigReport.explanations(checkNotNull(source)))
         settings.gradle.lifecycle.beforeProject(prepare)
 
         if (!buildFeatures.isolatedProjects.active.get()) {
@@ -141,11 +176,11 @@ internal object VendorDistributionOverlap {
         }.toMap()
     }
 
-    fun check(roots: List<Pair<ConsumerVendorConfig, File>>): List<List<String>> {
+    fun check(roots: List<Pair<ConsumerVendorConfig, File>>, indexes: List<VendorIndex>): List<List<String>> {
         val owners = LinkedHashMap<String, MutableList<Pair<String, String?>>>()
-        val perDistribution = roots.map { (config, root) ->
+        val perDistribution = roots.mapIndexed { index, (config, root) ->
             val hashes = hashes(root)
-            val modules = VendorRepositoryLayout.modules(root)
+            val modules = indexes[index].modules
             modules.forEach { ref ->
                 val gav = "${ref.group}:${ref.artifact}:${ref.version}"
                 owners.getOrPut(gav) { ArrayList() }.add(config.displayName to hashes[gav])
@@ -177,7 +212,7 @@ private fun RepositoryHandler.addVendorArchiveRepositories(config: ConsumerVendo
     fun repository(suffix: String, pattern: String, artifactModule: String) = ivy {
         name = "VendorDistributionArchiveRepo" + (config.name?.let { "_$it" } ?: "") + suffix
         url = baseUri
-        if (config.allowInsecureProtocol || remoteZipUrl.scheme.equals("http", ignoreCase = true)) {
+        if (remoteZipUrl.scheme.equals("http", true) && config.allowInsecureProtocol) {
             isAllowInsecureProtocol = true
         }
         patternLayout {
@@ -207,7 +242,7 @@ private const val ARCHIVE_GROUP = "lv.brain.vendor.dist"
 
 private fun archiveModule(config: ConsumerVendorConfig) = config.name ?: "vendor-sdk"
 
-private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, vendorRoot: File) {
+private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, vendorRoot: File): File {
     val prefix = config.name?.let { "vendor.$it." } ?: "vendor."
     val localDir = config.localVendorDirOverride
     if (localDir != null) {
@@ -215,24 +250,31 @@ private fun ensureUnpacked(settings: Settings, config: ConsumerVendorConfig, ven
         val ivyDir = File(localDir, "ivy")
         require(ivyDir.exists()) { "Expected Ivy repository directory not found at: ${ivyDir.absolutePath}" }
         VendorLayout.requireCurrent(localDir)
-        return
+        return localDir
     }
 
-    val localZip = config.localZipOverride
-    if (localZip != null) {
-        require(localZip.isFile) { "Configured ${prefix}localZip does not exist: $localZip" }
-        VendorUnpackSource.ensure(
-            settings, vendorRoot, localZip, config.sha256, File(localZip.path + VendorSignature.SUFFIX), config.signingPublicKey
-        )
-        return
+    val local = config.localZipOverride
+    val zip = local ?: resolveArchive(settings, config, "zip")
+    require(zip.isFile) { "Configured ${prefix}localZip does not exist: $zip" }
+    val digest by lazy { lv.brain.gradle.core.ZipExtractor.sha256(zip) }
+    if (local != null && config.sha256 == null && config.signingPublicKey == null) {
+        org.gradle.api.logging.Logging.getLogger(VendorConsumerSettingsPlugin::class.java)
+            .warn("Vendor: unverified local ZIP. Pin with ${prefix}sha256=$digest")
     }
-
-    if (VendorUnpackSource.isReady(settings, vendorRoot)) return
-    val zip = resolveArchive(settings, config, "zip")
     val signature = config.signingPublicKey?.let {
-        runCatching { resolveArchive(settings, config, "sig") }.getOrNull()
+        if (local != null) File(zip.path + VendorSignature.SUFFIX)
+        else runCatching { resolveArchive(settings, config, "sig") }.getOrNull()
     }
-    VendorUnpackSource.ensure(settings, vendorRoot, zip, config.sha256, signature, config.signingPublicKey)
+    // Preserve the documented project-local layout. Shared repositories must never
+    // replace another project's live classpath, even when both use version 1.0.
+    val destination = if (config.cacheMode.equals("project", true)) vendorRoot else {
+        val source = listOf(local?.canonicalPath ?: config.distributionUrl, config.signingPublicKey, config.sha256)
+            .joinToString("\u0000")
+        val key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(source.toByteArray()))
+        File(vendorRoot, "$key/${config.sha256 ?: digest}")
+    }
+    VendorUnpackSource.ensure(settings, destination, zip, config.sha256, signature, config.signingPublicKey)
+    return destination
 }
 
 private fun registerVendorPlugins(settings: Settings, contexts: List<VendorDistributionContext>) {
@@ -269,13 +311,17 @@ private fun resolveArchive(settings: Settings, config: ConsumerVendorConfig, kin
 
 internal class PrepareConsumerProject(
     private val context: ResolvedVendorContext,
-    private val configReport: List<String> = emptyList()
+    private val configReport: List<String> = emptyList(),
+    private val configHints: Map<String, String> = emptyMap()
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         if (project.plugins.hasPlugin(VendorConsumerProjectPlugin::class.java)) return
 
         if (project.path == ":") {
-            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) { report.set(configReport) }
+            project.tasks.register(VendorConfigReport.TASK_NAME, VendorConfigTask::class.java) {
+                report.set(configReport)
+                explanations.set(configHints)
+            }
         }
 
         context.distributions.forEach {
@@ -299,9 +345,10 @@ open class VendorDistribution internal constructor(
     val vendorConfig: ConsumerVendorConfig,
     /** The directory of the unpacked distribution (or its `localDir`). */
     val vendorHomeDir: File,
-    private val objects: ObjectFactory
+    private val objects: ObjectFactory,
+    index: VendorIndex? = null
 ) {
-    private val modules: List<VendorModuleRef> by lazy { VendorModuleLookup.list(vendorHomeDir) }
+    private val modules: List<VendorModuleRef> by lazy { index?.modules ?: VendorModuleLookup.list(vendorHomeDir) }
 
     /** `<vendor.group>.bundle` of the distributor, read from the distribution. */
     private val bundleGroup: String by lazy {
@@ -395,10 +442,15 @@ open class VendorDistribution internal constructor(
  * ```
  */
 open class VendorConsumerExtension @Inject constructor(private val objects: ObjectFactory) {
+    internal val alignmentPolicy = AlignmentOverrides()
+
+    fun alignment(configure: org.gradle.api.Action<in AlignmentOverrides>) {
+        configure.execute(alignmentPolicy)
+    }
     private var distributions: Map<String?, VendorDistribution> = emptyMap()
 
     internal fun use(context: ResolvedVendorContext) {
-        distributions = context.distributions.associate { it.config.name to VendorDistribution(it.config, it.vendorHomeDir, objects) }
+        distributions = context.distributions.associate { it.config.name to VendorDistribution(it.config, it.vendorHomeDir, objects, it.index) }
     }
 
     private val default: VendorDistribution
@@ -464,7 +516,27 @@ class VendorConsumerProjectPlugin : Plugin<Project> {
             ?.get(VENDOR_CONTEXT_KEY) as? ResolvedVendorContext
         if (ctx != null) {
             ext.use(ctx)
+            if (ctx.config.alignVersions) VendorAlignment.register(project, ctx, ext.alignmentPolicy)
             VendorClasspathChecks.register(project, ctx)
+            val summary = ctx.distributions.map { distribution ->
+                val cfg = distribution.config
+                val trust = when {
+                    cfg.localVendorDirOverride != null -> "local directory"
+                    cfg.signingPublicKey != null -> "signature verified"
+                    cfg.sha256 != null -> "SHA-256 verified"
+                    else -> "unverified ZIP"
+                }
+                "${cfg.displayName} ${cfg.version}: $trust"
+            }
+            project.tasks.register("vendorDoctor") {
+                group = "vendor"
+                description = "Check SDK setup and the enabled main classpath checks in this project."
+                dependsOn(project.tasks.matching { it.name == "verifyVendorClasspath" })
+                doLast {
+                    summary.forEach { logger.lifecycle(it) }
+                    logger.lifecycle("Review version selection with dependencyInsight --configuration runtimeClasspath --dependency <artifact>")
+                }
+            }
             VendorDependencyAnalysisTasks.register(project, ctx)
             VendorIdeSync.register(project, ctx)
         }

@@ -1,0 +1,140 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
+ */
+
+// Keep development dependencies out of the plugin's published classpath.
+def runtime = configurations.create('toolRuntime') { canBeConsumed = false }
+def markdown = configurations.create('siteMarkdown') { canBeConsumed = false }
+dependencies {
+    toolRuntime localGroovy()
+    siteMarkdown 'org.commonmark:commonmark-ext-gfm-tables:0.24.0'
+}
+
+def toolJava = javaToolchains.launcherFor {
+    languageVersion = JavaLanguageVersion.of(JavaVersion.current().majorVersion as int)
+}
+def offline = gradle.startParameter.offline
+def tool = { String name, String script, String help ->
+    tasks.register(name, JavaExec) {
+        group = 'Vendor development'
+        description = help
+        javaLauncher = toolJava
+        classpath = runtime + files('gradle/tools')
+        mainClass = 'groovy.ui.GroovyMain'
+        args "gradle/tools/${script}.groovy", name
+        systemProperty 'tools.offline', offline
+        systemProperty 'file.encoding', 'UTF-8'
+        maxHeapSize = '384m'
+    }
+}
+
+// A nested wrapper cannot lock the outer Gradle project's build directory.
+def checkout = tasks.register('prepareToolCheckout', Sync) {
+    from('.') {
+        include 'src/main/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', 'LICENSE'
+        exclude 'gradle/**/.gradle/**', 'gradle/**/build/**'
+    }
+    into layout.buildDirectory.dir('tools/checkout')
+    preserve { include 'build/**', '.gradle/**', '.kotlin/**' }
+}
+def simple = tool('sampleSimple', 'Samples', 'Run the client demo and print its report link.')
+def enterprise = tool('sampleEnterprise', 'Samples', 'Build the strict client and server sample.')
+def patched = tool('samplePatched', 'Samples', 'Exercise three patches and a simulated upgrade.')
+def boundary = tool('sampleBoundary', 'Samples', 'Prove the enterprise compile boundary and runtime access.')
+boundary.configure { dependsOn enterprise }
+enterprise.configure { mustRunAfter simple }
+patched.configure { mustRunAfter simple, enterprise, boundary }
+tasks.register('samples') {
+    group = 'Vendor development'
+    description = 'Run all three numbered demos and the extension boundary check.'
+    dependsOn simple, boundary, patched
+}
+// Resolve the same shaded implementation as a local Maven module, without publishing.
+def scale = tool('benchmarkScale', 'Benchmarks', 'Measure parallel builds, SDK changes, sync classpaths and shared caches.')
+def binaryVersion = project.version.toString()
+def binary = tasks.register('prepareBenchmarkBinary', Sync) {
+    from tasks.named('shadowJar')
+    into layout.buildDirectory.dir("scale-repo/lv/brain/gradle-vendor-plugin/${binaryVersion}")
+}
+def baseline = providers.gradleProperty('benchmarkBaseline').orElse('')
+scale.configure {
+    systemProperty 'scale.baseline', baseline.get()
+    dependsOn checkout, binary
+    systemProperty 'scale.version', binaryVersion
+}
+def smoke = tool('benchmarkSmoke', 'Benchmarks', 'Exercise one 10-JAR trial in build/smoke.')
+def measure = tool('benchmarkBuilds', 'Benchmarks', 'Measure 10, 100 and 200 JAR builds.')
+def downloads = tool('benchmarkDownloads', 'Benchmarks', 'Measure pinned loopback transfers using benchmarkBuilds fixtures.')
+def online = tasks.register('requireBenchmarkNetwork') {
+    doLast {
+        if (offline) throw new GradleException('Fresh loopback transfers require online mode. Use ./gradlew benchmarkBuilds --offline for local timings.')
+    }
+}
+def render = tool('benchmarkRender', 'Render', 'Render new measurements into build/benchmarks.')
+def verifyTables = tool('benchmarkCheck', 'Render', 'Validate pinned data and generate tables for Pages.')
+[smoke,measure,downloads,scale].each { provider ->
+    provider.configure { systemProperty 'benchmark.portal', '4.1.1' } // Historical Portal control, independent of docs.
+}
+[simple, enterprise, patched, boundary, smoke, measure, downloads].each { provider ->
+    provider.configure { dependsOn checkout }
+}
+[smoke, measure, downloads].each { provider ->
+    provider.configure { mustRunAfter simple, enterprise, patched, boundary }
+}
+measure.configure { mustRunAfter online, smoke }
+downloads.configure {
+    dependsOn online
+    mustRunAfter measure, smoke
+}
+render.configure { mustRunAfter measure, downloads, scale }
+verifyTables.configure { mustRunAfter render, measure, downloads, scale }
+tasks.register('benchmarkFull') {
+    group = 'Vendor development'
+    description = 'Measure builds and downloads and refresh all published benchmark files.'
+    dependsOn measure, downloads, render
+}
+def version = project.version.toString()
+def localDocs = providers.gradleProperty('docsDir').orNull
+def requested = gradle.startParameter.taskNames.collect { it.tokenize(':').last() }
+if (localDocs && (System.getenv('GITHUB_ACTIONS') || !requested || !requested.every { it in ['docsPreview','sitePreview'] })) {
+    throw new GradleException('Use -PdocsDir only for local docsPreview. Validation always uses the pinned revision.')
+}
+def docsPath = localDocs ? file(localDocs) : layout.buildDirectory.dir('documentation').get().asFile
+def fetchDocs = tool('docsFetch','Docs','Retrieve and verify the pinned documentation snapshot.')
+if (localDocs) fetchDocs.configure { systemProperty 'docs.dir', docsPath.absolutePath }
+[verifyTables,render].each { provider ->
+    provider.configure {
+        dependsOn fetchDocs
+        systemProperty 'docs.source', docsPath.absolutePath
+    }
+}
+def site = tool('docsBuild', 'Site', 'Build the pinned Pages site and validate links and examples.')
+site.configure {
+    dependsOn verifyTables
+    systemProperty 'site.version', version
+    systemProperty 'docs.source', docsPath.absolutePath
+    classpath += markdown
+}
+def reference = tasks.register('docsReference', Test) {
+    dependsOn fetchDocs
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'docs' }
+    inputs.file(new File(docsPath, 'content/reference.md'))
+    systemProperty 'docs.reference', new File(docsPath, 'content/reference.md').absolutePath
+}
+tasks.register('docsCheck') {
+    group = 'verification'
+    description = 'Validate version, property reference, examples and the rendered site.'
+    dependsOn site, reference, 'samples'
+}
+tasks.register('siteBuild') { dependsOn site }
+tool('docsPreview','Preview','Serve the built site on http://127.0.0.1:8000/').configure { dependsOn site }
+tasks.register('sitePreview') { dependsOn 'docsPreview' }
+
+tool('releaseNotes', 'ReleaseNotes', 'Extract release notes from PR_BODY into build/release-notes.md.').configure {
+    environment 'PR_BODY', providers.environmentVariable('PR_BODY').getOrElse('')
+}

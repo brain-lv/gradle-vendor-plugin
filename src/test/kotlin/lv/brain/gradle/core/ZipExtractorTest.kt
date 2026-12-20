@@ -68,15 +68,79 @@ class ZipExtractorTest {
     }
 
     @Test
+    fun `unsafe paths never replace the previous delivery or escape staging`() {
+        ZipExtractor.extractIfChanged(zip("good.zip", "old" to "preserved"), target)
+        val outside = File(tmp, "evil")
+        for (path in listOf("../../evil", "folder/../../../evil", "../2026.1.0/evil", "..\\..\\evil",
+            outside.absolutePath, "/absolute", "C:/evil", "C:evil", "\\\\host\\share\\evil", ".vendor-ready")) {
+            val archive = zip("bad.zip", "safe/first" to "ok", path to "bad")
+            assertThrows<IllegalStateException> { ZipExtractor.extractIfChanged(archive, target, ZipExtractor.sha256(archive)) }
+            assertFalse(outside.exists())
+            assertEquals("preserved", File(target, "old").readText())
+            assertFalse(File(target, "safe").exists())
+            assertFalse(target.parentFile.listFiles().orEmpty().any { it.name.startsWith(".vendor-staging-") })
+        }
+    }
+
+    @Test
+    fun `Unix symlink metadata cannot redirect a later write`() {
+        val archive = zip("links.zip", "link" to "../../outside", "link/evil" to "bad")
+        // Mark the first central directory entry as a Unix symlink (0120777).
+        val bytes = archive.readBytes()
+        val header = (0..bytes.size - 4).first { i ->
+            bytes[i] == 80.toByte() && bytes[i + 1] == 75.toByte() && bytes[i + 2] == 1.toByte() && bytes[i + 3] == 2.toByte()
+        }
+        bytes[header + 5] = 3
+        bytes[header + 40] = 0xff.toByte()
+        bytes[header + 41] = 0xa1.toByte()
+        archive.writeBytes(bytes)
+        File(tmp, "outside").mkdir()
+        assertThrows<java.io.IOException> { ZipExtractor.extractIfChanged(archive, target) }
+        assertFalse(File(tmp, "outside/evil").exists())
+        assertFalse(target.exists())
+    }
+
+    @Test
+    fun `existing links in the destination cannot redirect extraction`() {
+        target.mkdirs()
+        val link = File(target, "link").toPath()
+        try {
+            java.nio.file.Files.createSymbolicLink(link, tmp.toPath())
+        } catch (e: java.nio.file.FileSystemException) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symlink creation unavailable: ${e.reason}")
+        }
+        assertThrows<IllegalStateException> { ZipExtractor.unzip(zip("bad.zip", "link/evil" to "bad"), target) }
+        assertFalse(File(tmp, "evil").exists())
+    }
+
+    @Test
     fun `the expected SHA-256 is checked before unpacking`() {
         val zip = zip("sdk.zip", "a.txt" to "a")
 
         val failure = assertThrows<GradleException> { ZipExtractor.extractIfChanged(zip, target, expectedSha256 = "0".repeat(64)) }
         assertTrue("vendor.sha256 expects ${"0".repeat(64)}" in failure.message!!, failure.message)
+        assertTrue("vendor.sha256=<trusted 64 hex digits>" in failure.message!! && "#wrong-checksum" in failure.message!!)
         assertFalse(target.exists())
 
         ZipExtractor.extractIfChanged(zip, target, expectedSha256 = ZipExtractor.sha256(zip))
         assertTrue(File(target, "a.txt").isFile)
         assertFalse(ZipExtractor.isCurrent(zip, target, expectedSha256 = "1".repeat(64)), "another expected hash verifies again")
+    }
+
+    @Test
+    fun `a cached pin is verified again without extracting an unchanged delivery`() {
+        val archive = zip("sdk.zip", "a.txt" to "a")
+        val pin = ZipExtractor.sha256(archive)
+        ZipExtractor.extractIfChanged(archive, target, pin)
+        val sentinel = File(target, "sentinel").apply { writeText("keep") }
+        ZipExtractor.extractIfChanged(archive, target, pin)
+        assertTrue(sentinel.exists())
+        zip("sdk.zip", "a.txt" to "b")
+        assertFalse(ZipExtractor.isCurrent(archive, target, pin))
+        assertThrows<GradleException> { ZipExtractor.extractIfChanged(archive, target, pin) }
+        assertEquals("a", File(target, "a.txt").readText())
+        ZipExtractor.extractIfChanged(archive, target, ZipExtractor.sha256(archive))
+        assertEquals("b", File(target, "a.txt").readText())
+        assertFalse(sentinel.exists())
     }
 }

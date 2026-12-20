@@ -5,11 +5,11 @@
  * Copyright (c) 2026 Edgars Grinvalds <edgars.grinvalds@brain.lv>
  */
 
-// Checks that a released version of the distributor plugin can be downloaded, the way a real build does it: from the
+// Checks that a released version of all four plugins can be downloaded, the way a real build does it: from the
 // Gradle Plugin Portal, or from the repository of your company (a JFrog Artifactory remote of https://plugins.gradle.org/m2/).
 //
 //   ./gradlew -p samples/plugin-access-check checkPluginAccess
-//   ./gradlew -p samples/plugin-access-check checkPluginAccess -PpluginVersion=4.0.0 \
+//   ./gradlew -p samples/plugin-access-check checkPluginAccess \
 //       -PpluginRepository=https://acme.jfrog.io/artifactory/gradle-plugins \
 //       -PpluginRepositoryUsername=me -PpluginRepositoryPassword=<token>
 //
@@ -34,9 +34,14 @@ pluginManagement {
             }
         }
     }
-    val version = providers.gradleProperty("pluginVersion").getOrElse("4.0.0")
+    val version = providers.gradleProperty("pluginVersion").orNull ?: java.util.Properties().apply {
+        file("../../gradle/version.properties").inputStream().use { load(it) }
+    }.getProperty("pluginVersion") ?: error("Set pluginVersion in gradle/version.properties or pass -PpluginVersion.")
     plugins {
         id("lv.brain.vendor-distributor") version version
+        id("lv.brain.vendor-patcher") version version
+        id("lv.brain.vendor-consumer-project") version version
+        id("lv.brain.vendor-consumer") version version
     }
 }
 
@@ -44,6 +49,9 @@ pluginManagement {
 // repository does not have it.
 plugins {
     id("lv.brain.vendor-distributor") apply false
+    id("lv.brain.vendor-patcher") apply false
+    id("lv.brain.vendor-consumer-project") apply false
+    id("lv.brain.vendor-consumer") apply false
 }
 
 // The same repository for the project, which downloads the plugin jar itself in checkPluginAccess.

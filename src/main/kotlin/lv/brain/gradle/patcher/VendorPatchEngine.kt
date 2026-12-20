@@ -406,6 +406,8 @@ internal object VendorPatchEngine {
             fixes.forEachIndexed { i, fix -> appendLine("  ${i + 1}. $fix") }
             appendLine()
             appendLine(if (applied.isEmpty()) "No step was applied before this one." else "Applied before this one: ${applied.joinToString()}.")
+            appendLine("This step blocked the patched delivery. After correcting it, run ./gradlew checkVendorPatches.")
+            appendLine("https://brain-lv.github.io/gradle-vendor-plugin/troubleshooting.html#patch-failure")
             append("Nothing was written: $sourceLabel and the previous patched copy are unchanged.")
         }
     }

@@ -129,6 +129,8 @@ abstract class VendorPatcherTest(dsl: Dsl) : PluginTestBase(dsl) {
             "File: $jarPath!/META-INF/app.properties",
             "Likely cause: The file changed since the patch was made",
             "How to fix:",
+            "./gradlew checkVendorPatches",
+            "#patch-failure",
             "Nothing was written"
         ).forEach { assertTrue(it in result.output, why("missing '$it' in:\n${result.output}")) }
         assertEquals(null, result.task(":packageVendorDistribution")?.outcome, why(result.output))

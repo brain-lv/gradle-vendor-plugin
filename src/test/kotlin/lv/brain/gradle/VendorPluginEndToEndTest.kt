@@ -279,6 +279,8 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.1.0
+                vendor.allowHttp=true
+                vendor.verify=false
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
@@ -503,9 +505,30 @@ class VendorPluginEndToEndTest {
             )
 
 
+            // A new repository must fetch v1 even when another server already supplied this version.
+            // Warm it on this origin before measuring the v1 -> v2 -> v1 switch.
+            File(consumerDir, "vendor.properties").writeText(
+                """
+                vendor.version=2026.1.0
+                vendor.allowHttp=true
+                vendor.verify=false
+                vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
+                """.trimIndent()
+            )
+            GradleRunner.create()
+                .withProjectDir(TestDefaults.ensure(consumerDir))
+                .withTestKitDir(sharedTestKitDir)
+                .withPluginClasspath()
+                .withArguments("help", "--stacktrace")
+                .build()
+            wireMock.verify(1, getRequestedFor(urlEqualTo("/dist/vendor-sdk-2026.1.0.zip")))
+            wireMock.resetRequests()
+
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.2.0
+                vendor.allowHttp=true
+                vendor.verify=false
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )
@@ -522,6 +545,8 @@ class VendorPluginEndToEndTest {
             File(consumerDir, "vendor.properties").writeText(
                 """
                 vendor.version=2026.1.0
+                vendor.allowHttp=true
+                vendor.verify=false
                 vendor.url=http://localhost:${wireMock.port()}/dist/vendor-sdk-{version}.zip
                 """.trimIndent()
             )

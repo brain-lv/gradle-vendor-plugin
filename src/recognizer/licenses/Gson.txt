@@ -1,0 +1,4 @@
+Gson (com.google.code.gson:gson)
+Copyright Google LLC
+https://github.com/google/gson
+Distributed under Apache License 2.0. See Apache-2.0.txt.

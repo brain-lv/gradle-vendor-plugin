@@ -66,6 +66,76 @@ class VendorScanAndGraphTest {
         (modules(json).getValue(id)[key] as List<Map<String, Any?>>).map { it["moduleId"] as String }
 
     @Test
+    fun `local dependency management selects a version but never adds a dependency by itself`() {
+        val group = "org.springframework"
+        val core = "<groupId>$group</groupId><artifactId>spring-core</artifactId>"
+        val managed = """
+            <project>
+              <groupId>org.springframework.boot</groupId><artifactId>spring-boot</artifactId><version>3.2.2</version>
+              <properties><spring.version>6.1.3</spring.version></properties>
+              <dependencyManagement><dependencies>
+                <dependency>$core<version>${'$'}{spring.version}</version></dependency>
+                <dependency><groupId>$group</groupId><artifactId>unused</artifactId><version>1</version></dependency>
+              </dependencies></dependencyManagement>
+              <dependencies><dependency>$core</dependency></dependencies>
+            </project>
+        """.trimIndent()
+        jar("libs/boot.jar", "META-INF/maven/org.springframework.boot/spring-boot/pom.xml" to managed.toByteArray())
+        jar("libs/a-old.jar", SyntheticJars.pomProperties(group, "spring-core", "5.3.0"))
+        jar("libs/current.jar", SyntheticJars.pomProperties(group, "spring-core", "6.1.3"))
+        jar("libs/unused.jar", SyntheticJars.pomProperties(group, "unused", "1"))
+        resolve()
+        val modules = VendorIvyDependencyMapper.loadGraph(File(tempDir, "build/module-dependencies.json"))
+        val boot = modules.single { it.artifactId == "spring-boot" }
+        assertEquals("6.1.3", boot.dependsOn.single().version)
+        assertTrue(BundleRoots(modules).runtimeRoots(modules).any { it.artifactId == "unused" })
+    }
+
+    @Test
+    fun `a dependency with two versions and no version hint is not guessed from scan order`() {
+        val dep = "<dependency><groupId>org.springframework</groupId><artifactId>spring-core</artifactId></dependency>"
+        jar("libs/boot.jar", pom("org.springframework.boot", "spring-boot", dep))
+        jar("libs/v1.jar", SyntheticJars.pomProperties("org.springframework", "spring-core", "1"))
+        jar("libs/v2.jar", SyntheticJars.pomProperties("org.springframework", "spring-core", "2"))
+        assertTrue(deps(resolve(), "spring-boot").isEmpty())
+    }
+
+    @Test
+    fun `a Spring Boot dependency stays under Boot when another version sorts first or last`() {
+        val group = "org.springframework"
+        val name = "spring-core"
+        val dep = "<dependency><groupId>$group</groupId><artifactId>$name</artifactId><version>6.1.3</version></dependency>"
+        jar("libs/m-boot.jar", pom("org.springframework.boot", "spring-boot", dep))
+        for ((first, last) in listOf("5.3.0" to "6.1.3", "6.1.3" to "5.3.0")) {
+            jar("libs/a.jar", SyntheticJars.pomProperties(group, name, first))
+            jar("libs/z.jar", SyntheticJars.pomProperties(group, name, last))
+            resolve()
+            val modules = VendorIvyDependencyMapper.loadGraph(File(tempDir, "build/module-dependencies.json"))
+            val boot = modules.single { it.artifactId == "spring-boot" }
+            assertEquals("6.1.3", boot.dependsOn.single().version)
+            val roots = BundleRoots(modules)
+            for (direct in listOf(roots.runtimeRoots(modules), roots.apiRoots(modules))) {
+                assertEquals(setOf("spring-boot:1.0", "spring-core:5.3.0"), direct.map { "${it.artifactId}:${it.version}" }.toSet())
+            }
+        }
+    }
+
+    @Test
+    fun `POM only dependencies match by group even with another artifact of the same name`() {
+        val dep = "<dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId></dependency>"
+        jar("libs/m-boot.jar", pom("org.springframework.boot", "spring-boot", dep))
+        for ((first, last) in listOf("other" to "org.springframework", "org.springframework" to "other")) {
+            jar("libs/a.jar", pom(first, "spring-context"))
+            jar("libs/z.jar", pom(last, "spring-context"))
+            resolve()
+            val modules = VendorIvyDependencyMapper.loadGraph(File(tempDir, "build/module-dependencies.json"))
+            assertEquals("org.springframework", modules.single { it.artifactId == "spring-boot" }.dependsOn.single().groupId)
+            val direct = BundleRoots(modules).runtimeRoots(modules)
+            assertEquals(setOf("org.springframework.boot", "other"), direct.map { it.groupId }.toSet())
+        }
+    }
+
+    @Test
     fun `hidden folders, ivy, a top level build folder and scan excludes are neither scanned nor task inputs`() {
         for (path in listOf(
             "lib/a-1.0.jar", ".gradle/caches/gradle-api-8.7.jar", "lib/.cache/c-1.0.jar", ".vendor/x-1.0.jar", "build/libs/b-1.0.jar",
